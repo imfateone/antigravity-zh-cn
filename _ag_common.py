@@ -8,10 +8,12 @@ import ctypes
 import json
 import os
 import re
-import struct
+import signal
 import subprocess
 import sys
 import time
+
+from antigravity_localization.asar import AsarArchive
 
 CSIDL_DESKTOPDIRECTORY = 0x0010
 _CREATION_FLAGS = 0x08000000 if sys.platform == "win32" else 0
@@ -37,11 +39,12 @@ def extract_dir_from_exe_value(raw):
 
 
 def find_app_dir():
+    if sys.platform not in ("win32", "darwin"):
+        return ""
+    env_dir = (os.environ.get("ANTIGRAVITY_APP_DIR") or "").strip().strip('"')
+    if env_dir:
+        return env_dir if os.path.isdir(get_resources_dir(env_dir)) else ""
     if sys.platform == "win32":
-        env_dir = (os.environ.get("ANTIGRAVITY_APP_DIR") or "").strip().strip('"')
-        if env_dir and os.path.isdir(os.path.join(env_dir, "resources")):
-            return env_dir
-
         try:
             import winreg
 
@@ -98,7 +101,9 @@ def find_app_dir():
                 return c
         return ""
     if sys.platform == "darwin":
-        return "/Applications/Antigravity.app" if os.path.isdir("/Applications/Antigravity.app") else ""
+        for candidate in ("/Applications/Antigravity.app", os.path.expanduser("~/Applications/Antigravity.app")):
+            if os.path.isdir(get_resources_dir(candidate)):
+                return candidate
     return ""
 
 
@@ -209,145 +214,63 @@ def get_desktop_dir():
     return os.path.join(base, "Desktop")
 
 
-def _read_asar_header(asar_path):
-    if not asar_path or not os.path.isfile(asar_path):
-        return None
-    file_size = os.path.getsize(asar_path)
-    if file_size < 20:
-        return None
-    with open(asar_path, "rb") as f:
-        data = f.read(16)
-        if len(data) < 16:
-            return None
-        _magic, size, _u1, header_size = struct.unpack("<4I", data)
-        if header_size <= 0 or size <= 0:
-            return None
-        if 16 + header_size > file_size or 8 + size > file_size:
-            return None
-        header_raw = f.read(header_size)
-        if len(header_raw) != header_size:
-            return None
-        header = json.loads(header_raw.decode("utf-8"))
-        if not isinstance(header, dict) or not isinstance(header.get("files"), dict):
-            return None
-        return file_size, 8 + size, header
-
-
-def is_valid_asar(asar_path):
-    try:
-        return _read_asar_header(asar_path) is not None
-    except Exception:
-        return False
-
-
-def _windows_path_patterns(app_dir=None):
-    patterns = []
-    if app_dir:
-        patterns.append(os.path.abspath(app_dir).rstrip("\\/") + "\\*")
-    else:
-        local_default = os.path.join(os.getenv("LOCALAPPDATA", ""), "Programs", "antigravity")
-        if local_default:
-            patterns.append(os.path.abspath(local_default).rstrip("\\/") + "\\*")
-    return patterns
-
-
 def list_antigravity_desktop_pids(app_dir=None):
+    app_dir = app_dir or find_app_dir()
+    if not app_dir:
+        return []
+    prefix = os.path.realpath(app_dir).rstrip(os.sep) + os.sep
     if sys.platform == "win32":
-        patterns = _windows_path_patterns(app_dir)
-        conds = " -or ".join(
-            f"$_.ExecutablePath -like '{p.replace(chr(39), chr(39) * 2)}'" for p in patterns if p
-        )
-        if not conds:
-            return []
+        prefix_ps = prefix.replace("'", "''")
         ps_cmd = (
             "Get-CimInstance Win32_Process | Where-Object { "
-            f"$_.ExecutablePath -and ($_.ExecutablePath -notlike '*Antigravity IDE*') -and ({conds}) "
+            f"$_.ExecutablePath -and $_.ExecutablePath.StartsWith('{prefix_ps}', [StringComparison]::OrdinalIgnoreCase) "
             "} | ForEach-Object { $_.ProcessId }"
         )
-        try:
-            res = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
-                capture_output=True,
-                text=True,
-                check=False,
-                creationflags=_CREATION_FLAGS,
-                timeout=10,
-            )
-            pids = []
-            for line in (res.stdout or "").splitlines():
-                line = line.strip()
-                if line.isdigit():
-                    pids.append(int(line))
-            return pids
-        except Exception:
-            return []
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; " + ps_cmd],
+            capture_output=True, text=True, check=True, creationflags=_CREATION_FLAGS, timeout=10,
+        )
+        return [int(pid) for pid in result.stdout.split() if pid.isascii() and pid.isdigit()]
+
     if sys.platform == "darwin":
-        try:
-            res = subprocess.run(
-                ["pgrep", "-f", "Antigravity"],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=5,
-            )
-            return [int(x.strip()) for x in (res.stdout or "").splitlines() if x.strip().isdigit()]
-        except Exception:
-            return []
+        result = subprocess.run(
+            ["ps", "-axww", "-o", "pid=,comm="], capture_output=True, text=True, check=True, timeout=5,
+        )
+        pids = []
+        for line in result.stdout.splitlines():
+            fields = line.strip().split(maxsplit=1)
+            if len(fields) == 2 and fields[1].startswith(prefix):
+                pids.append(int(fields[0]))
+        return pids
     return []
 
 
 def is_antigravity_running(app_dir=None):
-    if app_dir is not None or sys.platform != "win32":
-        return bool(list_antigravity_desktop_pids(app_dir))
-    return bool(list_antigravity_desktop_pids(find_app_dir() or None))
-
-
-def _kill_windows_pids(app_dir=None):
-    patterns = _windows_path_patterns(app_dir)
-    conds = " -or ".join(
-        f"$_.ExecutablePath -like '{p.replace(chr(39), chr(39) * 2)}'" for p in patterns if p
-    )
-    if not conds:
-        return
-    ps_cmd = (
-        "Get-CimInstance Win32_Process | Where-Object { "
-        f"$_.ExecutablePath -and ($_.ExecutablePath -notlike '*Antigravity IDE*') -and ({conds}) "
-        "} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
-    )
-    subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
-        check=False,
-        capture_output=True,
-        creationflags=_CREATION_FLAGS,
-        timeout=15,
-    )
+    return bool(list_antigravity_desktop_pids(app_dir))
 
 
 def stop_antigravity_desktop_processes(app_dir=None, wait_timeout=8.0):
-    """Stop only Antigravity 2.0 desktop processes (never Antigravity IDE) and wait for exit."""
-    if sys.platform == "win32":
-        pids = list_antigravity_desktop_pids(app_dir)
-        if not pids:
+    """Stop processes belonging to the validated installation and confirm exit."""
+    started = time.monotonic()
+    deadline = started + max(0.5, float(wait_timeout))
+    signalled = set()
+    while True:
+        remaining = list_antigravity_desktop_pids(app_dir)
+        if not remaining:
             return
-        _kill_windows_pids(app_dir)
-        deadline = time.monotonic() + max(0.5, float(wait_timeout))
-        second_kill_done = False
-        start = time.monotonic()
-        while time.monotonic() < deadline:
-            remaining = list_antigravity_desktop_pids(app_dir)
-            if not remaining:
-                return
-            if not second_kill_done and time.monotonic() - start >= 1.5:
-                _kill_windows_pids(app_dir)
-                second_kill_done = True
-            time.sleep(0.3)
-    elif sys.platform == "darwin":
-        subprocess.run(["pkill", "-f", "Antigravity"], check=False, capture_output=True)
-        deadline = time.monotonic() + max(0.5, float(wait_timeout))
-        while time.monotonic() < deadline:
-            if not list_antigravity_desktop_pids(app_dir):
-                return
-            time.sleep(0.3)
+        now = time.monotonic()
+        if now >= deadline:
+            raise RuntimeError("目标 Antigravity 进程未退出，文件切换已取消。")
+        force = sys.platform == "darwin" and now - started >= 1.5
+        sig = signal.SIGKILL if force else signal.SIGTERM
+        for pid in remaining:
+            if (pid, sig) not in signalled:
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    pass
+                signalled.add((pid, sig))
+        time.sleep(0.3)
 
 
 def split_windows_cmdline(cmdline: str) -> list[str]:
@@ -454,6 +377,58 @@ def _ensure_debug_port_arg(args_list: list[str]) -> list[str]:
     return out
 
 
+def ensure_desktop_shortcut(exe_path):
+    if sys.platform != "win32" or not os.path.isfile(exe_path):
+        return
+    desktop = get_desktop_dir()
+    if not desktop or not os.path.isdir(desktop):
+        return
+
+    lnk = os.path.join(desktop, "Antigravity.lnk")
+    existing = read_windows_shortcut(lnk)
+    if existing is None and os.path.isfile(lnk):
+        print("[提示] 桌面快捷方式无法读取，已保留现有文件。")
+        return
+    existing = existing or {}
+    arguments = (existing.get("Arguments") or "").strip()
+    icon = (existing.get("IconLocation") or "").strip()
+    exe_ps = exe_path.replace("'", "''")
+    lnk_ps = lnk.replace("'", "''")
+    icon_update = f"$s.IconLocation = '{exe_ps},0';"
+    debug_arg = "$s.Arguments = ($s.Arguments + ' --remote-debugging-port=0').Trim();"
+    add_debug_arg = "--remote-debugging-port" not in arguments.lower()
+    settings = []
+
+    if is_custom_wrapper_shortcut(existing.get("TargetPath"), arguments, exe_path):
+        if add_debug_arg and "antigravity.exe" in arguments.lower():
+            settings.append(debug_arg)
+        if not icon or icon.startswith(","):
+            settings.append(icon_update)
+        if not settings:
+            return
+    else:
+        parsed_args = split_windows_cmdline(arguments)
+        if parsed_args and parsed_args[0].lower().endswith((".pyw", ".py", ".bat", ".cmd", ".vbs", ".ps1")):
+            print("[提示] 桌面快捷方式的首个参数是脚本路径，请核对它的启动器配置。")
+        workdir_ps = os.path.dirname(exe_path).replace("'", "''")
+        settings.extend((f"$s.TargetPath = '{exe_ps}';", f"$s.WorkingDirectory = '{workdir_ps}';",
+                         icon_update, "$s.Description = 'Google Antigravity';"))
+        if add_debug_arg:
+            settings.append(debug_arg)
+
+    script = " ".join([
+        "$wsh = New-Object -ComObject WScript.Shell;",
+        f"$s = $wsh.CreateShortcut('{lnk_ps}');", *settings, "$s.Save()",
+    ])
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            check=True, creationflags=_CREATION_FLAGS, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"[提示] 桌面快捷方式更新跳过：{error}")
+
+
 def resolve_windows_launch_spec(
     app_dir: str,
     lnk_path: str | None = None,
@@ -502,8 +477,8 @@ def relaunch_antigravity(app_dir):
             clean_env = {
                 k: v
                 for k, v in os.environ.items()
-                if k != "ELECTRON_RUN_AS_NODE"
-                and not k.startswith(("ANTIGRAVITY_", "AGY_", "VSCODE_"))
+                if k == "ANTIGRAVITY_DISABLE_SYSTEM_PROXY_BRIDGE"
+                or (k != "ELECTRON_RUN_AS_NODE" and not k.startswith(("ANTIGRAVITY_", "AGY_", "VSCODE_")))
             }
             subprocess.Popen(
                 cmd,
@@ -536,6 +511,16 @@ def read_installed_ag_version(app_dir):
     if not app_dir:
         return ""
     res_dir = get_resources_dir(app_dir)
+    for filename in ("app.asar", "app.asar.disabled"):
+        try:
+            archive = AsarArchive(os.path.join(res_dir, filename))
+            raw = archive.read_files(("package.json",)).get("package.json")
+            data = json.loads(raw) if raw is not None else None
+            if isinstance(data, dict) and str(data.get("version") or "").strip():
+                return str(data["version"]).strip()
+        except (OSError, ValueError):
+            continue
+
     pkg_path = os.path.join(res_dir, "app", "package.json")
     if os.path.isfile(pkg_path):
         try:
@@ -545,25 +530,6 @@ def read_installed_ag_version(app_dir):
                 return str(data["version"]).strip()
         except Exception:
             pass
-
-    for candidate in (os.path.join(res_dir, "app.asar"), os.path.join(res_dir, "app.asar.disabled")):
-        parsed = _read_asar_header(candidate)
-        if not parsed:
-            continue
-        file_size, base_offset, header = parsed
-        pkg_info = (header.get("files") or {}).get("package.json")
-        if isinstance(pkg_info, dict) and "offset" in pkg_info and "size" in pkg_info:
-            try:
-                off = int(pkg_info["offset"])
-                sz = int(pkg_info["size"])
-                if off >= 0 and sz > 0 and base_offset + off + sz <= file_size:
-                    with open(candidate, "rb") as af:
-                        af.seek(base_offset + off)
-                        pkg_data = json.loads(af.read(sz).decode("utf-8"))
-                    if isinstance(pkg_data, dict) and str(pkg_data.get("version") or "").strip():
-                        return str(pkg_data["version"]).strip()
-            except Exception:
-                pass
 
     if sys.platform == "win32":
         try:
@@ -682,3 +648,18 @@ def cleanup_stale_updater_cache(app_dir, updater_dir=None, version_reader=None):
                     pass
 
     return removed
+
+
+def run_cli_action(action, relaunch, pause):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        return 0 if action(relaunch=relaunch) else 1
+    except KeyboardInterrupt:
+        print("\n[提示] 用户取消操作。")
+        return 130
+    except Exception as error:
+        print(f"[错误] 操作失败：{error}")
+        return 1
+    finally:
+        if pause and sys.stdin.isatty():
+            input("\n执行完毕，按 Enter 键退出...")

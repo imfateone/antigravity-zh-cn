@@ -61,6 +61,7 @@ function Overview({ status, count }) {
     E.createElement(Modal, { "data-testid": "synthetic-unrouted-modal" }, "Cancel", "Uncatalogued panel label"),
     E.createElement(CommandBox, {
       dataTestId: "command-palette",
+      labelTestId: "command-palette-label",
       placeholder: "Search for commands...",
       label: `Ignored dynamic`,
       tooltip: "Worked for 12s",
@@ -87,6 +88,7 @@ function Overview({ status, count }) {
             self.assertIn("overview-panel", data["testids"])
             self.assertIn("overview-panel-row-review", data["testids"])
             self.assertIn("command-palette", data["testids"])
+            self.assertIn("command-palette-label", data["testids"])
             self.assertIn("menu", data["testids"]["overview-panel"]["roles"])
 
             matched_map = {item["text"]: item for item in data["candidates"]["matched_items"]}
@@ -124,7 +126,7 @@ function Overview({ status, count }) {
             self.assertNotIn("Review", unrouted_texts)
 
             md = audit_localization.render_markdown_report(audit, top=20)
-            self.assertIn("Antigravity 2.34.0 本地化离线审计报告", md)
+            self.assertIn("# Antigravity 本地化离线审计报告", md)
             self.assertIn("Overview", md)
 
     def test_diff_audits(self):
@@ -147,6 +149,7 @@ function Overview({ status, count }) {
 
         md = audit_localization.render_markdown_report(
             {
+                "app_version": "2.36.0",
                 "bundle_meta": {
                     "member": "main.js",
                     "bundle_size": 100,
@@ -180,6 +183,7 @@ function Overview({ status, count }) {
             top=10,
             diff=diff,
         )
+        self.assertIn("# Antigravity 2.36.0 本地化离线审计报告", md)
         self.assertIn("版本间差异对比", md)
         self.assertIn("drifted", md)
 
@@ -214,6 +218,9 @@ function Overview({ status, count }) {
         self.assertIn("palette-sort-last_updated", routing["all_referenced_testids"])
         self.assertIn("composer-connectors-submenu", routing["all_referenced_testids"])
         self.assertIn("permissions-menu", routing["all_referenced_testids"])
+        self.assertIn("app-logo-menu", routing["all_referenced_testids"])
+        self.assertIn("side-question-answer", routing["protected_testids"])
+        self.assertNotIn("side-question-answer", routing["all_referenced_testids"])
 
         node = shutil.which("node")
         if not node:
@@ -222,11 +229,16 @@ function Overview({ status, count }) {
             bundle = Path(tmp) / "main.js"
             bundle.write_text(
                 'E.createElement("div",{"data-testid":`${a}-detail`});'
-                'E.createElement("button",{"data-testid":"overview-panel-row-review"},"Review");',
+                'E.createElement("button",{"data-testid":"overview-panel-row-review"},"Review");'
+                'E.createElement("div",{"data-testid":`filter-sort-by-${mode}`});'
+                'E.createElement("div",{"data-testid":"side-question-answer"},"Only in answer");',
                 encoding="utf-8",
             )
             audit = audit_localization.run_audit(bundle_path=bundle, app_dir=tmp)
             self.assertNotIn("overview-panel-row-review-detail", audit["testid_stats"]["stale_routed_testids"])
+            self.assertNotIn("filter-sort-by-custom", audit["testid_stats"]["stale_routed_testids"])
+            self.assertTrue(any(x["text"] == "Only in answer" for x in audit["candidates"]["items"]))
+            self.assertNotIn("Only in answer", audit_localization.render_markdown_report(audit))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,10 @@
     'data-agy-turn-host', 'data-testid', 'data-lexical-editor',
     'data-markdown', 'data-markdown-root', 'data-message-content',
     'data-artifact-content', 'data-artifact-preview', 'data-diagnostic',
-    'data-quotable-root', 'data-select-popup',
+    'data-quotable-root', 'data-quotable', 'data-select-popup',
+    'data-autoscroll-overlay-host', 'data-step-list', 'data-step-rows',
+    'data-agent-composer-root', 'data-permission-surface', 'data-decision-row',
+    'data-keybinding', 'type',
   ];
   const boundaryAttrSet = new Set(boundaryAttrs);
 
@@ -58,6 +61,7 @@
   let cleanup = null;
   let walk = null;
   let scheduled = false;
+  let portalReferenceSelector = null;
 
   function connected(node) {
     return node?.isConnected && node.ownerDocument === document && node.getRootNode() === document;
@@ -399,6 +403,7 @@
     if (info.trigger) deleteIndexEntry(portalsByTrigger, info.trigger, portal);
     if (info.portalId) deleteIndexEntry(portalsById, info.portalId, portal);
     if (info.triggerId) deleteIndexEntry(portalsById, info.triggerId, portal);
+    portalReferenceSelector = null;
     dirtyPortals.delete(portal);
     dom.invalidatePortal?.(portal);
   }
@@ -423,6 +428,7 @@
     if (trigger) addIndexEntry(portalsByTrigger, trigger, portal);
     if (portalId) addIndexEntry(portalsById, portalId, portal);
     if (triggerId) addIndexEntry(portalsById, triggerId, portal);
+    portalReferenceSelector = null;
   }
 
   function markPortalDirty(portal) {
@@ -449,31 +455,31 @@
     }
   }
 
+  function markPortalReferences(element) {
+    markPortalsForIds(element.id);
+    markPortalsForIds(element.getAttribute('aria-describedby'));
+    markPortalsForIds(element.getAttribute('aria-controls'));
+  }
+
   function markSubtreePortalsForAddedNode(node) {
-    if (!trackedPortals.size || node.nodeType !== 1) return;
-    const nid = node.getAttribute('id');
-    if (nid) markPortalsForIds(nid);
-    const desc = node.getAttribute('aria-describedby');
-    if (desc) markPortalsForIds(desc);
-    const ctrls = node.getAttribute('aria-controls');
-    if (ctrls) markPortalsForIds(ctrls);
-    if (!node.firstElementChild || !portalsById.size) return;
-    for (const [id, set] of portalsById) {
+    if (!portalsById.size || node.nodeType !== 1) return;
+    markPortalReferences(node);
+    if (!node.firstElementChild) return;
+    portalReferenceSelector ??= Array.from(portalsById.keys(), id => {
       const esc = escapeSelectorValue(id);
-      if (node.querySelector(`[id="${esc}"], [aria-controls~="${esc}"], [aria-describedby~="${esc}"]`)) {
-        for (const portal of set) dirtyPortals.add(portal);
-      }
-    }
+      return `[id="${esc}"], [aria-controls~="${esc}"], [aria-describedby~="${esc}"]`;
+    }).join(', ');
+    for (const element of node.querySelectorAll(portalReferenceSelector)) markPortalReferences(element);
   }
 
   function markPortalsForRemovedNode(node) {
-    if (!trackedPortals.size) return;
+    if (!trackedPortals.size || node.nodeType !== 1) return;
     for (const [portal, info] of trackedPortals) {
       if (
         portal === node ||
         !connected(portal) ||
-        (node.nodeType === 1 && node.contains(portal)) ||
-        (info.trigger && (info.trigger === node || !connected(info.trigger) || (node.nodeType === 1 && node.contains(info.trigger))))
+        node.contains(portal) ||
+        (info.trigger && (!connected(info.trigger) || node.contains(info.trigger)))
       ) {
         dirtyPortals.add(portal);
       }
@@ -485,7 +491,8 @@
     for (const portal of dirtyPortals) {
       dom.invalidatePortal?.(portal);
       if (ancestorIndex.get(portal)?.size) revoke(portal);
-      if (!connected(portal)) {
+      const kind = trackedPortals.get(portal)?.kind;
+      if (!connected(portal) || (kind && kind !== portal.getAttribute('role'))) {
         untrackPortal(portal);
         continue;
       }
@@ -526,18 +533,7 @@
   }
 
   function queueEligibleMount(element) {
-    const prunable = dom.shouldPrune ? dom.shouldPrune(element) : dom.isProtected(element);
-    if (prunable || !connected(element)) return;
-    const role = element.getAttribute('role');
-    if (
-      role === 'menu' ||
-      role === 'dialog' ||
-      (dom.shellOwner && dom.shellOwner(element)) ||
-      (dom.overviewSlot && dom.overviewSlot(element)) ||
-      dom.textSlot(element)
-    ) {
-      mounts.add(element);
-    }
+    if (connected(element) && !dom.shouldPrune(element)) mounts.add(element);
   }
 
   function observeAttrChange(element, name, oldValue) {
@@ -604,13 +600,8 @@
       const nextVal = element.getAttribute(name);
       if (oldValue === nextVal) return;
       markTriggerAndDescendantPortalsDirty(element);
-      const isBoundary = boundaryAttrSet.has(name);
-      if (
-        ancestorIndex.get(element)?.size &&
-        (dom.isProtected(element) || nextVal === 'log' || isBoundary)
-      ) {
-        revoke(element);
-      }
+      if (name === 'role' && trackedPortals.has(element)) markPortalDirty(element);
+      revoke(element);
       queueEligibleMount(element);
     } else {
       if (name === 'aria-label') {
@@ -624,23 +615,22 @@
   }
 
   const bodyObserver = new MutationObserver((records) => {
-    portals.noteMutations(records);
+    const prunedTargets = new WeakMap();
+    function targetPruned(element) {
+      if (element.nodeType !== 1) return false;
+      if (!prunedTargets.has(element)) prunedTargets.set(element, dom.shouldPrune(element));
+      return prunedTargets.get(element);
+    }
+    portals.noteMutations(records, targetPruned);
     const budget = { remaining: 64 };
-    let lastTarget = null;
-    let lastTargetPruned = false;
     for (const record of records) {
       try {
         if (record.type === 'childList') {
-          if (record.target !== lastTarget) {
-            lastTarget = record.target;
-            lastTargetPruned = record.target?.nodeType === 1 &&
-              Boolean(dom.shouldPrune ? dom.shouldPrune(record.target) : dom.isProtected(record.target));
-          }
-          const targetPruned = lastTargetPruned;
-          if (!targetPruned) walk?.childrenChanged(record);
+          const blocked = targetPruned(record.target);
+          if (!blocked) walk?.childrenChanged(record);
           for (const node of record.removedNodes) {
             markPortalsForRemovedNode(node);
-            if (!targetPruned ||
+            if (!blocked ||
                 (node.nodeType === 1 && ancestorIndex.get(node)?.size) ||
                 (node.nodeType === 3 && textSlots.has(node))) {
               try { reconcileRemoval(node, record.target, budget); } catch (_) {}
@@ -648,7 +638,7 @@
           }
           for (const node of record.addedNodes) {
             markSubtreePortalsForAddedNode(node);
-            if (!targetPruned && canInspect(node) && connected(node)) mounts.add(node);
+            if (!blocked && canInspect(node) && connected(node)) mounts.add(node);
           }
         } else {
           observeAttrChange(record.target, record.attributeName, record.oldValue);

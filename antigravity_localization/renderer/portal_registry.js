@@ -47,18 +47,11 @@ function createPortalRegistry(connected, index, onProtect) {
     records.push({ revision, previous });
   }
 
-  function noteMutations(records) {
-    let lastTarget = null;
-    let lastTargetPruned = false;
+  function noteMutations(records, targetPruned) {
     for (const record of records) {
       revision++;
       if (record.type === 'childList') {
-        if (record.target !== lastTarget) {
-          lastTarget = record.target;
-          lastTargetPruned = record.target?.nodeType === 1 &&
-            Boolean(dom.shouldPrune ? dom.shouldPrune(record.target) : dom.isProtected?.(record.target));
-        }
-        if (lastTargetPruned) {
+        if (targetPruned(record.target)) {
           let needsTracking = false;
           for (const node of record.removedNodes) {
             if (node.nodeType === 1 && (triggers.has(node) || indexedPanels.has(node) || (node.id && panelsById.has(node.id)))) {

@@ -16,16 +16,16 @@ An open-source Chinese localization patch for Google Antigravity Desktop
 
 ## 📖 Project Overview
 
-**Antigravity Chinese Localization Patch** - Provides complete Chinese interface support for Google Antigravity Desktop (maintained on top of [MIMICTE/Antigravity-zh-CN](https://github.com/MIMICTE/Antigravity-zh-CN) under the MIT License):
+**Antigravity Chinese Localization Patch** adds Simplified Chinese UI translations to Google Antigravity Desktop. It builds on [MIMICTE/Antigravity-zh-CN](https://github.com/MIMICTE/Antigravity-zh-CN) under the MIT License.
 - 🧭 **Cross-Platform Path Discovery**: Automatically locates Antigravity via `ANTIGRAVITY_APP_DIR`, Windows Registry & common install paths, and macOS `/Applications` & `~/Applications`;
-- 🔄 **Antigravity 2.33+/2.34+ Ready**: Preserves the official auto-update channel and extension/plugin compatibility.
+- 🔄 **Antigravity 2.36.0**. Installation, updates on the same version, and restoration were verified with the official Windows bundle.
 
 ## ✨ Key Features
 
 - 🚀 **Zero External Dependencies** - Built-in pure-Python ASAR extractor with integrity and path-traversal checks using only the standard library—no Node.js, npm, or `asar` CLI required
 - 🎯 **Chat-Zone Default Zero-Write & UI Slot Whitelist** - Enforces default zero writes across user messages, bare/Markdown assistant replies, expanded thinking panels, artifact previews, code/terminal/math blocks, editable regions (including `contenteditable="plaintext-only"`), and form submission values; only verified UI slots (app shell, Settings, step triggers, file summary cards, feedback toolbar tooltips & timestamps, confirmation dialog chrome) are updated via non-destructive `Text.data` and independent display attributes—zero `innerHTML` rewrites and no false positives on `2D`/`3D`/`1M`
-- ⚡ **One-Click Deployment & Hot Update** - Automatically stops desktop processes (safely skipping Antigravity IDE), atomically swaps the unpacked bundle, and relaunches the app
-- 🛡️ **Clean, Reversible & Crash-Safe** - Includes cross-process file locking, staging-directory atomic swap with automatic rollback, and version-aware updater cache cleanup; `Restore.py` rolls back cleanly to the official English build at any time
+- ⚡ **One-click deployment and updates**. Prepare the patch before stopping the desktop app. Updates on the same client version replace only changed files, and an already current patch returns immediately.
+- 🛡️ **Restoration and rollback**. Installation and restoration share a cross-process lock and staged file operations. Failed file switches roll back completed moves. The original archive is kept for restoration.
 - 🌐 **TUN-Free System Proxy Bridge & Wrapper Shortcut Preservation** - Resolves OS system proxy / PAC settings dynamically via Electron's `resolveProxy` (supporting arbitrary ports and clients like Clash, v2rayN, or Surge) and passes them cleanly to `language_server` (opt-out via `ANTIGRAVITY_DISABLE_SYSTEM_PROXY_BRIDGE=1`), while preserving custom proxy wrapper desktop shortcuts
 - 🧭 **Cross-Platform Support** - Natively supports path resolution and process management on Windows and macOS (Intel & Apple Silicon)
 
@@ -78,14 +78,17 @@ If Python is not installed on the target machine, download a prebuilt archive fr
 
 This project localizes the Electron client non-destructively:
 
-### 1. Atomic Unpacked Patching
-Extracts and patches `app.asar` inside a temporary staging directory before atomically swapping it into `resources/app` and renaming `app.asar` to `app.asar.disabled`. Any failure during extraction or injection rolls back cleanly without corrupting the existing installation.
+### 1. Build the Patch from the Official Bundle
+
+First installs, legacy patch migrations, and official client upgrades build a staging directory from the ASAR, including entries stored in `app.asar.unpacked`. After validation, the script stops the target client, switches `resources/app`, and preserves the official archive as `app.asar.disabled`. Dictionary updates regenerate the managed files from that archive and replace only files whose bytes changed.
 
 ### 2. Chat Content Is Read-Only by Default
 
 The renderer verifies that a node belongs to a recognized UI slot before translating its `Text.data` or an independent display attribute (`placeholder`, `title`, `aria-label`, `data-tooltip`, `data-title`). Messages, thinking panels, artifact previews, editors, and form values retain their original content. Thinking portals are protected by element identity and a versioned mutation journal: even if a trigger unmounts before initial discovery, retargets multiple times in one batch, or a mounted panel drops/renames its ID or is shadowed by an earlier duplicate ID, the active panel remains zero-write; once both trigger and panel unmount, ordinary UI elements recycling that ID localize normally.
 
-The global observer watches structure and a bounded attribute filter without whole-tree `characterData` observation. Text observers attach only to authorized dynamic UI nodes, and local attribute observers preserve application writes made while a node is detached. Initial discovery, bulk cleanup, portal ownership settlement, and display writes share a 4 ms per-frame target budget. In headless Chromium benchmarks, in-place prose streaming generates zero localization observer records, and structured prose inserts execute zero subtree queries.
+The global observer watches structure and a bounded attribute filter without whole-tree `characterData` observation. Text observers attach only to authorized dynamic UI nodes, and local attribute observers preserve application writes made while a node is detached. Initial discovery, bulk cleanup, portal ownership settlement, and display writes share a 4 ms per-frame target budget. In headless Chromium benchmarks, in-place prose streaming generates zero localization observer records. With tooltips closed, structured prose inserts execute zero subtree queries.
+
+The 2.36.0 app menu, sidebar filters, search controls, alternate sign-in flow, and permission buttons use verified control positions. Replies, side-question answers, summaries, and search snippets have explicit protection boundaries. While tooltips are open, each inserted subtree is checked once for references to the tracked overlays.
 
 ### 3. Native ASAR Parser & Updater Guard
 Pure-Python standard-library ASAR extractor with path-traversal validation, bounds checks, cross-process locking between patch and restore, and semver-aware cleanup of already-installed updater cache installers (preserving newer pending updates).
@@ -96,11 +99,12 @@ uv run --no-project python -m unittest discover -s tests -v
 # or
 python -m unittest discover -s tests -v
 ```
-Runs 15 test suites covering ASAR extraction security, hot-update & failure rollback, updater cache version guards, cross-process locking, custom proxy wrapper shortcut preservation, system proxy bridge (PAC parsing, WSL/explicit-proxy skip, timeout fail-open), dictionary duplicate-key & static DOM safety invariants, Node text formatters, and headless Chromium regressions (zero content writes, journaled portal lifecycle & ID reuse, cross-frame cursor recovery, post-detach cross-microtask assignments, 2,000-turn & 2,000-span streaming benchmarks, and 2,000-button cold start & remount without flashbacks or long tasks). Node.js 22+ and a Chromium-based browser (Chrome or Edge) are required for the browser suites.
+Tests cover ASAR external dependencies, selective updates, and rollback. Headless Chromium cases cover zero writes to model replies, search query preservation, label restoration after role changes, and streaming performance with tooltips open. The browser tests use Node.js 22+ and a Chromium-based browser such as Chrome or Edge.
 
 ### 5. Maintenance and Packaging
 
-- [Antigravity-Patcher.py](Antigravity-Patcher.py) handles installation, version transitions, and injection; [Restore.py](Restore.py) handles lossless rollback; [_ag_common.py](_ag_common.py) provides cross-platform path resolution, process control, locking, wrapper shortcut detection, and updater cache management.
+- [Antigravity-Patcher.py](Antigravity-Patcher.py) and [Restore.py](Restore.py) are the command-line entry points. [desktop.py](antigravity_localization/desktop.py) handles preflight, file switching, and rollback. [asar.py](antigravity_localization/asar.py) reads the official and external bundle files.
+- [native.py](antigravity_localization/native.py) defines the main-process replacements. Run `python tools/audit_localization.py --top 30` to detect the installed version, check the same rules, and extract UI string candidates. Use `--app-dir` to inspect another installation.
 - [catalog.js](antigravity_localization/renderer/catalog.js) stores the dictionary; [formatters.js](antigravity_localization/renderer/formatters.js) formats durations, statuses, and dynamic UI labels.
 - [antigravity_dom.js](antigravity_localization/renderer/antigravity_dom.js) defines Antigravity's UI slots and hard content-protection boundaries; [engine.js](antigravity_localization/renderer/engine.js) handles frame scheduling, writes, and node lifecycles.
 - [mount_walk.js](antigravity_localization/renderer/mount_walk.js) resumes discovery across frames when nodes or ancestors are removed; [portal_registry.js](antigravity_localization/renderer/portal_registry.js) tracks thinking panels by element identity and mutation history.
@@ -111,7 +115,7 @@ Runs 15 test suites covering ASAR extraction security, hot-update & failure roll
 
 - **Chat Prose & Thinking Logs Preserved Verbatim** - By design, user messages, assistant reply prose, expanded thinking logs, and artifact preview content are strictly zero-write to prevent tampering with code, technical tokens, or user data; only frontend UI chrome and verified control slots are localized
 - **Platform Support** - Supports Windows and macOS (Intel & Apple Silicon). Linux is not currently supported
-- **Version Specific** - The current DOM slot adapter targets Antigravity 2.34; unrecognized slots after a future client update safely retain their original English text until adapted
+- **Version-specific behavior**. Windows Antigravity 2.36.0 is the verified baseline. Unrecognized UI slots display the official copy. The native menu and update-state handling fall back together if a required anchor changes.
 
 ## 📸 Screenshots
 
@@ -144,7 +148,7 @@ This project is completely open-source and auditable:
 
 ### 🛡️ Local File Footprint
 
-1. **`resources/app` (unpacked bundle)** - Appends idempotent marker-guarded blocks to `dist/preload.js`, `dist/menu.js`, and `dist/languageServer.js`, and localizes static tray/quit/splash strings in `dist/tray.js`, `dist/main.js`, `dist/provisionSplash.js`, and `dist/loadingOverlay.js`
+1. **`resources/app` (unpacked bundle)** holds the generated renderer and main-process scripts. These cover the native menu, update state, system proxy bridge, tray, quit confirmation, and WSL provisioning window.
 2. **`resources/app.asar.disabled`** - Preserves the unmodified official `app.asar` archive for instant restoration and version checks
 
 ### About Standalone Executables

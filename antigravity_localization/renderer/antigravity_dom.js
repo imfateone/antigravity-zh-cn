@@ -4,6 +4,49 @@ const dom = (() => {
   const viewport = '[data-testid="autoscroll-viewport"]';
   const turnRoot = '[data-quotable-root]';
   const responseBranch = '[data-testid="agent-response"][data-quotable]';
+  const chatSearch = '[data-testid="agent-remote-session-search"]';
+  const chatSearchResults = '[data-testid="agent-remote-session-search-results"]';
+  const chatSearchInput = 'input[role="searchbox"][data-testid="agent-remote-session-search-input"]';
+  const chatSearchButtons = [
+    'button[data-testid="agent-remote-session-search-clear"]',
+    'button[data-testid="agent-remote-session-search-prev"]',
+    'button[data-testid="agent-remote-session-search-next"]',
+    'button[data-testid="agent-remote-session-search-close"]',
+    'button[data-testid="agent-remote-session-search-count"]',
+  ].join(', ');
+  const chatSearchStatus = [
+    'button[data-testid="agent-remote-session-search-count"]',
+    'button[data-testid="agent-remote-session-search-load-more"]',
+    'button[data-testid="agent-remote-session-search-load-older"]',
+    'button[data-testid="agent-remote-session-search-retry"]',
+    '[data-testid="agent-remote-session-search-loading"]',
+    '[data-testid="agent-remote-session-search-page-filtered"]',
+    '[data-testid="agent-remote-session-search-empty"]',
+  ].join(', ');
+  const sidebarMenu = '[data-testid="customize-sidebar-menu"]';
+  const SIDEBAR_MENU_TESTIDS = new Set([
+    'customize-inbox-mode', 'customize-group-by', 'filter-sort-by',
+    'customize-archived-only', 'customize-advanced-trigger',
+    'customize-fold-working', 'customize-subtitles', 'filter-mark-all-read',
+  ]);
+  const SIDEBAR_MENU_OPTIONS = new Set([
+    'customize-group-by-option-project', 'customize-group-by-option-repo',
+    'customize-group-by-option-location', 'customize-group-by-option-status',
+    'customize-group-by-option-none', 'filter-sort-by-last_updated',
+    'filter-sort-by-last_user_prompt', 'filter-sort-by-custom',
+  ]);
+  const SIDEBAR_MENU_LABELS = new Set([
+    'Inbox Mode', 'Group By', 'Sort By', 'Project', 'Workspace', 'Repo', 'Status', 'None',
+    'Environment', 'Last Updated', 'Last Prompt', 'Manual Order', 'Locked while grouped by Status',
+    'Archived Only', 'Advanced', 'Working Section', 'Subtitles', 'Show Subtitles', 'Mark All as Read',
+  ]);
+  const APP_MENU_TESTIDS = new Set([
+    'app-logo-menu', 'app-logo-menu-file-submenu', 'app-logo-menu-zoom-submenu',
+  ]);
+  const APP_MENU_LABELS = new Set([
+    'File', 'New Conversation', 'Create Project', 'Open Command Palette', 'Zoom',
+    'Zoom In', 'Zoom Out', 'Reset Zoom', 'Check for Updates',
+  ]);
   const stepContainer = '[data-step-list], [data-step-rows]';
   const statusInteriorMarker = stepContainer + ', ' + responseBranch;
 
@@ -15,6 +58,11 @@ const dom = (() => {
     'user-message', 'user-input-step', 'inline-permission-error',
     'gcp-project-combobox-list', 'project-selector-item', 'project-selector-github-repo-item',
     'overview-panel-host-header', 'overview-panel-row-review-detail', 'overview-panel-row-review-diff-stats',
+    'agent-remote-session-search-result', 'agent-remote-session-search-highlight',
+    'feed-card-body', 'feed-card-latest-reply', 'feed-details-plan-content',
+    'side-question-answer', 'side-question-followup-user', 'side-question-quote-pill',
+    'side-question-question',
+    'onboarding-auth-code-error', 'permission-trigger-command', 'permission-target-editor',
   ]);
 
   const statusIds = new Set([
@@ -93,13 +141,20 @@ const dom = (() => {
     'inline-card-skip', 'inline-card-submit', 'inline-card-next',
     'interaction-skip-button', 'interaction-continue-button',
     'onboarding-back', 'onboarding-cancel-sign-in',
+    'onboarding-other-options-toggle', 'onboarding-switch-to-auth-code',
+    'onboarding-auth-code-submit', 'onboarding-copy-sign-in-link',
     'new-sidecar-back', 'new-sidecar-submit', 'project-folder-selection-next',
+    'new-sidecar-add-trigger', 'new-sidecar-remove-trigger',
+    'credential-delete-confirm', 'credential-delete-cancel',
     'csv-filter-clear', 'trigger-cel-clear',
     'cloud-trigger-detail-delete', 'cloud-trigger-detail-run-now',
     'sidecar-action-restart', 'sidecar-action-run-now', 'sidecar-detail-run-now',
     'mcp-server-restart', 'plugins-create-with-prompt',
     'running-confirm-stop', 'running-selection-stop',
     'side-question-insert-to-main', 'side-question-popout',
+    'side-question-reply-send', 'side-question-tab-delete', 'side-question-tab-promote', 'side-question-tab-stop',
+    'feed-card-comment-on-plan', 'feed-details-comment-on-plan', 'feed-caught-up',
+    'feed-reply-send', 'feed-details-resize-handle', 'sidebar-list-skeleton', 'customizations-empty-state',
     'selection-quote-button', 'selection-popup-quote-button',
     'selection-btw-button', 'selection-comment-button',
   ]);
@@ -174,6 +229,33 @@ const dom = (() => {
   const placeholderSlot = slot(shellAttr, true);
   const strictDictionaryOptions = { allowRelTime: false, allowBareRelTime: false, allowCoreWords: false, allowExtraLabels: false };
   const strictDictionarySlot = slot((text) => formats.shell(text, strictDictionaryOptions));
+  const fixedLabelSlot = slot(formats.dictionaryLabel, true);
+  const sidebarLabel = (text) => SIDEBAR_MENU_LABELS.has(text.trim()) ? formats.dictionaryLabel(text) : text;
+  const sidebarMenuSlot = slot(sidebarLabel, true);
+  const appMenuLabel = (text) => {
+    if (APP_MENU_LABELS.has(text.trim())) return formats.dictionaryLabel(text);
+    return /^Version\s/.test(text.trim()) ? formats.shell(text, strictDictionaryOptions) : text;
+  };
+  const appMenuSlot = slot(appMenuLabel, true);
+  const automationNameLabel = (text) => text === 'Name' ? '名称' : text;
+  const automationNamePlaceholder = (text) => text === 'Untitled' ? '未命名' : text;
+  const searchCountSlot = slot((text) => {
+    const match = text.trim().match(/^(\d+\+?) match(?:es)?$/);
+    return match ? match[1] + ' 条匹配' : formats.dictionaryLabel(text);
+  }, true);
+  const searchEmptySlot = slot((text) => {
+    switch (text) {
+      case 'No messages matching “': return '找不到与“';
+      case '”': return '”匹配的消息';
+      case ' in loaded messages.': return '（仅搜索已加载的消息）。';
+      case '.': return '。';
+      default: return text;
+    }
+  }, true);
+  const settingsEmptySlot = slot((text) => {
+    if (text === 'No settings match “') return '找不到与“';
+    return text === '”' ? '”匹配的设置' : text;
+  }, true);
   const tooltipSlot = slot((text) => formats.shell(text, strictDictionaryOptions), true, true, false);
   const menuSlot = slot((text) => formats.shell(text, strictDictionaryOptions), false, false, true);
   const connectorsOnMenuSlot = slot(
@@ -250,6 +332,15 @@ const dom = (() => {
     return element;
   }
 
+  function isSettingsWorkspaceName(element, tid) {
+    if (element.tagName !== 'BUTTON' || !tid?.startsWith('settings-nav-item-')) return false;
+    const collection = element.parentElement?.parentElement;
+    const heading = collection?.previousElementSibling?.firstElementChild;
+    return heading?.tagName === 'H2' &&
+      /^(Workspaces|工作区)$/.test(heading.textContent.trim()) &&
+      Boolean(collection.closest('[data-testid="settings-sidebar"]'));
+  }
+
   function isHardProtectedNode(el, hasAttrs = el?.hasAttributes?.(), tid, role) {
     if (!el || el.nodeType !== 1) return false;
     if (PROTECTED_TAGS.has(el.tagName)) return true;
@@ -261,7 +352,8 @@ const dom = (() => {
       resolvedTid &&
       (HARD_PROTECTED_TESTIDS.has(resolvedTid) ||
         resolvedTid.startsWith('overview-decorator-') ||
-        resolvedTid.startsWith('overview-accumulated-section-'))
+        resolvedTid.startsWith('overview-accumulated-section-') ||
+        isSettingsWorkspaceName(el, resolvedTid))
     ) {
       return true;
     }
@@ -308,14 +400,13 @@ const dom = (() => {
   }
 
   function isStandaloneSettingsBody(el) {
-    if (el.ownerDocument.location?.pathname !== '/settings-standalone') return false;
+    if (!el.classList.contains('grow') || !el.classList.contains('w-full') ||
+        el.ownerDocument.location?.pathname !== '/settings-standalone') return false;
     const p1 = el.parentElement;
     const p2 = p1?.parentElement;
     const root = p2?.parentElement;
     return Boolean(
       root &&
-      el.classList.contains('grow') &&
-      el.classList.contains('w-full') &&
       p1.classList.contains('overflow-auto') &&
       p2.classList.contains('relative') &&
       p2.classList.contains('flex-grow') &&
@@ -328,11 +419,11 @@ const dom = (() => {
     const info = {
       hardProtected: false,
       artifactView: null,
-      artifactBodyChild: false,
       artifactHeader: null,
       inArtifactSidebar: false,
       inChat: false,
       inChatBody: false,
+      inSearchPanel: false,
       shellMatch: null,
       toolbarEl: null,
       toolbarAction: null,
@@ -358,12 +449,12 @@ const dom = (() => {
       conflictCard: null,
     };
 
-    let prev = null;
     let nearestAction = null;
-    for (let cur = element; cur && cur.nodeType === 1; prev = cur, cur = cur.parentElement) {
+    for (let cur = element; cur && cur.nodeType === 1; cur = cur.parentElement) {
       const tag = cur.tagName;
-      if (!info.hardProtected && PROTECTED_TAGS.has(tag)) {
+      if (PROTECTED_TAGS.has(tag)) {
         info.hardProtected = true;
+        return info;
       }
       if (tag === 'KBD') {
         info.inShortcutNode = true;
@@ -378,8 +469,9 @@ const dom = (() => {
       const tid = cur.getAttribute('data-testid');
       const role = cur.getAttribute('role');
 
-      if (!info.hardProtected && isHardProtectedNode(cur, hasAttrs, tid, role)) {
+      if (isHardProtectedNode(cur, hasAttrs, tid, role)) {
         info.hardProtected = true;
+        return info;
       }
 
       if (!info.inShortcutNode && cur.hasAttribute('data-keybinding')) {
@@ -405,6 +497,7 @@ const dom = (() => {
 
       const inBodyBoundary =
         tid === 'autoscroll-viewport' ||
+        tid === 'agent-response' ||
         cur.hasAttribute('data-quotable-root') ||
         role === 'log' ||
         cl.contains('chat-messages') ||
@@ -415,17 +508,13 @@ const dom = (() => {
       if (!info.inChat && (inBodyBoundary || tid === 'conversation-view')) {
         info.inChat = true;
       }
+      if (tid === 'agent-remote-session-search') info.inSearchPanel = true;
 
       if (!info.artifactHeader && tid === 'artifact-editor-header') {
         info.artifactHeader = cur;
       }
 
-      if (tid === 'artifact-view') {
-        if (!info.artifactView) info.artifactView = cur;
-        if (prev && prev.getAttribute('data-testid') !== 'artifact-editor-header') {
-          info.artifactBodyChild = true;
-        }
-      }
+      if (!info.artifactView && tid === 'artifact-view') info.artifactView = cur;
 
       if (!info.overviewRow && tid && OVERVIEW_ROW_TESTIDS.has(tid)) {
         info.overviewRow = cur;
@@ -582,7 +671,22 @@ const dom = (() => {
     const validResponse = info.agentResponse && ownsTurnBranch(info.agentResponse) ? info.agentResponse : null;
     if (!response || testId(wrapper) !== 'inline-permission-slot' || response !== validResponse) return null;
     const button = element.closest('button[data-testid]');
-    if (button && card.contains(button) && permissionButtons.has(testId(button))) return permissionButtonSlot;
+    if (button && card.contains(button)) {
+      const tid = testId(button);
+      if (button.hasAttribute('data-decision-row') &&
+          (tid?.startsWith('inline-permission-scope-') || tid === 'inline-permission-deny')) {
+        const label = button.lastElementChild?.firstElementChild?.firstElementChild;
+        // Split or emphasized labels can contain a resource name.
+        return element === label && label.childNodes.length === 1 && label.firstChild.nodeType === 3
+          ? permissionButtonSlot : null;
+      }
+      if (permissionButtons.has(tid)) return permissionButtonSlot;
+      if (tid === 'inline-permission-in-chat') return fixedLabelSlot;
+    }
+    const badge = element.closest('[data-testid="inline-permission-badge"]');
+    if (badge && card.firstElementChild?.contains(badge)) return fixedLabelSlot;
+    const warning = element.closest('[data-testid="inline-permission-unsandboxed-warning"]');
+    if (warning && card.contains(warning)) return fixedLabelSlot;
     const titleGroup = card.firstElementChild?.lastElementChild?.lastElementChild;
     return element.parentElement === titleGroup && element.matches('span.text-compact.font-semibold')
       ? permissionTitleSlot : null;
@@ -590,6 +694,74 @@ const dom = (() => {
 
   function inComposer(info) {
     return Boolean(info.composerSurface && testId(info.composerBox) === 'agent-input-box' && !info.inChatBody);
+  }
+
+  function inChatSearch(element, info) {
+    return !info.inChatBody && !info.artifactView && !info.inArtifactSidebar &&
+      element.closest(`${chatSearch}, ${chatSearchResults}`)?.matches(chatSearch);
+  }
+
+  function chatSearchButton(element, info) {
+    return element.tagName === 'BUTTON' && element.matches(chatSearchButtons) && inChatSearch(element, info);
+  }
+
+  function queryMessageSlot(element, text, length, messageSlot) {
+    if (!text || element.childElementCount || element.childNodes.length > 2 * length) return null;
+    const parts = Array.from(element.childNodes).filter(node => node.nodeType === 3);
+    // React renders the query as the second text node. Match the known
+    // element and fragment count before authorizing the surrounding copy.
+    return parts.length === length && parts[1] !== text ? messageSlot : null;
+  }
+
+  function searchStatusSlot(element, info, text) {
+    if (!info.inSearchPanel || info.inChatBody || info.inArtifactSidebar) return null;
+    const status = element.closest(chatSearchStatus);
+    if (!status) return null;
+    const tid = testId(status);
+    if (tid === 'agent-remote-session-search-empty') {
+      return queryMessageSlot(status, text, 4, searchEmptySlot);
+    }
+    return tid === 'agent-remote-session-search-count' ? searchCountSlot : fixedLabelSlot;
+  }
+
+  function sidebarMenuItem(element, info) {
+    if (info.inChat || info.inArtifactSidebar || info.inShortcutNode) return null;
+    const menu = info.menuEl;
+    if (!menu) return null;
+    const item = element.closest('[role="menuitem"][data-testid], [role="menuitemradio"][data-testid], [role="menuitemcheckbox"][data-testid]');
+    if (!item || !menu.contains(item)) return null;
+    return (SIDEBAR_MENU_TESTIDS.has(testId(item)) && item.closest(sidebarMenu)) ||
+      (item.getAttribute('role') === 'menuitemradio' && SIDEBAR_MENU_OPTIONS.has(testId(item))) ? item : null;
+  }
+
+  function authorizationSlot(element) {
+    if (element.tagName !== 'P' && element.tagName !== 'LABEL') return null;
+    if (element.matches('[data-testid="onboarding-auth-code-panel"] > p:first-child, '
+        + '[data-testid="onboarding-auth-code-panel"] > div > label[for="onboarding-auth-code-input"]')) {
+      return fixedLabelSlot;
+    }
+    return null;
+  }
+
+  function pluginSectionHeader(element) {
+    return element.tagName === 'BUTTON' && element.parentElement?.tagName === 'H3' && element.matches(
+      '[data-testid="customizations-installed-plugins"] > div:first-child > h3 > button, ' +
+      '[data-testid="customizations-installed-bundles"] > div:first-child > h3 > button',
+    );
+  }
+
+  function fixedInputFormatter(element, name, info) {
+    if (element.tagName !== 'INPUT' || info.inChat || info.inArtifactSidebar) return null;
+    if (name !== 'placeholder' && name !== 'aria-label') return null;
+    if (element.matches('[role="combobox"][data-testid="settings-search-input"]')) return formats.dictionaryLabel;
+    if (element.matches('[data-testid="new-sidecar-modal"] input[data-testid="new-sidecar-name"]')) {
+      return name === 'placeholder' ? automationNamePlaceholder : automationNameLabel;
+    }
+    if (name === 'placeholder' &&
+        element.matches('[data-testid="onboarding-auth-code-panel"] input[data-testid="onboarding-auth-code-input"]')) {
+      return formats.dictionaryLabel;
+    }
+    return null;
   }
 
   function composerControl(element, info = inspectAncestors(element)) {
@@ -648,14 +820,24 @@ const dom = (() => {
     return element.isContentEditable || element.matches('textarea, input, [role="textbox"]');
   }
 
+  function inProtectedBoundary(element, allowArtifactHeader) {
+    let child = null;
+    for (let node = element; node?.nodeType === 1; child = node, node = node.parentElement) {
+      const hasAttrs = node.hasAttributes();
+      const tid = hasAttrs ? testId(node) : null;
+      if (isHardProtectedNode(node, hasAttrs, tid)) return true;
+      if (tid === 'artifact-view' &&
+          (!allowArtifactHeader || (child && testId(child) !== 'artifact-editor-header'))) return true;
+    }
+    return false;
+  }
+
   function isProtected(element) {
-    const info = inspectAncestors(element);
-    return info.hardProtected || Boolean(info.artifactView);
+    return inProtectedBoundary(element, false);
   }
 
   function shouldPrune(element) {
-    const info = inspectAncestors(element);
-    return info.hardProtected || info.artifactBodyChild;
+    return inProtectedBoundary(element, true);
   }
 
   function artifactHeaderButton(element, info) {
@@ -723,7 +905,8 @@ const dom = (() => {
     if (
       feedbackButton(trigger, tInfo) ||
       statusButton(trigger) === trigger ||
-      composerControl(trigger, tInfo)
+      composerControl(trigger, tInfo) ||
+      chatSearchButton(trigger, tInfo)
     ) {
       return true;
     }
@@ -974,14 +1157,25 @@ const dom = (() => {
     if (composerPlaceholder(element, info)) return placeholderSlot;
     if (composerControl(element, info)) return composerSlot;
     if (homeGreeting(element, info)) return homeGreetingSlot;
+    const searchStatus = searchStatusSlot(element, info, textNode);
+    if (searchStatus) return searchStatus;
     if (info.inChat) return null;
 
     const overview = overviewSlot(element, info);
     if (overview) return overview;
-    if (info.menuEl) return verifiedMenuSlot(element, info);
+    if (info.menuEl) {
+      if (APP_MENU_TESTIDS.has(testId(info.menuEl)) && !info.inShortcutNode) return appMenuSlot;
+      return sidebarMenuItem(element, info) ? sidebarMenuSlot : verifiedMenuSlot(element, info);
+    }
     if (info.tooltipEl) return verifiedTooltipSlot(element, info);
 
     if (info.artifactHeader || info.inArtifactSidebar) return null;
+    if (testId(element) === 'settings-search-empty') {
+      return queryMessageSlot(element, textNode, 3, settingsEmptySlot);
+    }
+    const auth = authorizationSlot(element);
+    if (auth) return auth;
+    if (pluginSectionHeader(element)) return fixedLabelSlot;
     const hiModal = hiModalSlot(element, info, textNode);
     if (hiModal) return hiModal;
     const confirmation = confirmSlot(element, info);
@@ -995,7 +1189,20 @@ const dom = (() => {
     if (info.hardProtected) return null;
     if (artifactHeaderButton(element, info) && name !== 'placeholder') return formats.artifactAction;
     if (info.artifactView) return null;
-    if (info.menuEl || info.tooltipEl) return null;
+    if (info.menuEl || info.tooltipEl) {
+      if (name !== 'aria-label' && name !== 'title') return null;
+      if (!info.inChat && !info.inArtifactSidebar && APP_MENU_TESTIDS.has(testId(info.menuEl))) return appMenuLabel;
+      return sidebarMenuItem(element, info) === element ? sidebarLabel : null;
+    }
+
+    if ((name === 'placeholder' || name === 'aria-label') &&
+        element.matches(chatSearchInput) && inChatSearch(element, info)) return strictDictionaryFormat;
+    if (name !== 'placeholder' && chatSearchButton(element, info)) return strictDictionaryFormat;
+    if (name === 'aria-label' && element.tagName === 'UL' &&
+        element.parentElement?.matches(chatSearchResults) &&
+        !info.inChatBody && !info.inArtifactSidebar && element.closest(chatSearch)) return formats.dictionaryLabel;
+    const inputLabel = fixedInputFormatter(element, name, info);
+    if (inputLabel) return inputLabel;
 
     if (name === 'placeholder') {
       if (!element.matches(input)) return null;

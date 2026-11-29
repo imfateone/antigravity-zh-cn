@@ -4,7 +4,8 @@
     'File': '文件', 'Edit': '编辑', 'View': '视图', 'Window': '窗口', 'Help': '帮助',
     'Workspace': '工作区', 'Create Project': '创建项目', 'Command Palette': '命令面板',
     'New Conversation': '新建对话', 'New Window': '新建窗口', 'Close Window': '关闭窗口',
-    'Check for Updates': '检查更新', 'Checking for Updates...': '正在检查更新...',
+    'Check for Updates': '检查更新', 'Check for Updates...': '检查更新...',
+    'Checking for Updates...': '正在检查更新...',
     'Downloading Update...': '正在下载更新...', 'Restart to Update': '重启以应用更新',
     'Undo': '撤销', 'Redo': '重做', 'Cut': '剪切', 'Copy': '复制', 'Paste': '粘贴',
     'Paste and Match Style': '粘贴并匹配样式', 'Delete': '删除', 'Select All': '全选',
@@ -22,11 +23,9 @@
     'Debug Console': '调试控制台', 'Bring All to Front': '前置全部窗口', 'Quit': '退出'
   }));
 
-  const UPDATE_STEP_ALIASES = [
-    ['Check for Updates', '检查更新'],
-    ['Checking for Updates...', '正在检查更新...'],
-    ['Downloading Update...', '正在下载更新...'],
-    ['Restart to Update', '重启以应用更新'],
+  const UPDATE_STEPS = [
+    'Check for Updates', 'Check for Updates...', 'Checking for Updates...',
+    'Downloading Update...', 'Restart to Update',
   ];
 
   // WSL distro submenus hold dynamic user/distro names (e.g. Ubuntu, Default, Settings)
@@ -49,7 +48,8 @@
       try { if (updater && typeof updater === 'object') updater._agTranslateUpdateStep = translateLabelStr; } catch (_) {}
       const actions = updater && updater.updateActions;
       if (!actions || typeof actions !== 'object') return;
-      for (const [en, zh] of UPDATE_STEP_ALIASES) {
+      for (const en of UPDATE_STEPS) {
+        const zh = translateLabelStr(en);
         if (
           Object.prototype.hasOwnProperty.call(actions, en) &&
           !Object.prototype.hasOwnProperty.call(actions, zh)

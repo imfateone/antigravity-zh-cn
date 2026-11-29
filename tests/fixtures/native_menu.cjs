@@ -125,20 +125,8 @@ const patchedUpdaterMock = {
     const menu = MockMenu.getApplicationMenu();
     const item = menu?.getMenuItemById("check-for-updates");
     if (item) {
-      const _agUpdateLabels = {
-        "Check for Updates": "检查更新",
-        "Check for Updates...": "检查更新...",
-        "Checking for Updates...": "正在检查更新...",
-        "Downloading Update...": "正在下载更新...",
-        "Restart to Update": "重启以应用更新",
-      };
       item.__agUpdateStep = step;
-      item.label =
-        (typeof updaterMock._agTranslateUpdateStep === "function"
-          ? updaterMock._agTranslateUpdateStep(step)
-          : "") ||
-        _agUpdateLabels[step] ||
-        step;
+      item.label = updaterMock._agTranslateUpdateStep?.(step) ?? step;
       item.enabled = updaterMock.updateActions[step] !== undefined;
     }
   },

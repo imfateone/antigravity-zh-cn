@@ -7,6 +7,7 @@ from collections import defaultdict
 import hashlib
 import io
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -20,39 +21,17 @@ import zipfile
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_DIR = TOOLS_DIR.parent
 RENDERER_DIR = REPO_DIR / "antigravity_localization" / "renderer"
-PATCHER_PATH = REPO_DIR / "Antigravity-Patcher.py"
 
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
-from _ag_common import find_app_dir  # noqa: E402
-
-NATIVE_ANCHORS: list[tuple[str, str, int]] = [
-    ("dist/menu.js", "const submenuItem = appMenu.items.find((item) => item.label === submenuLabel);", 1),
-    ("dist/menu.js", "const viewMenuItem = appMenu.items?.find((item) => item.label === 'View');", 1),
-    ("dist/menu.js", "const action = updater_1.updateActions[menuItem.label];", 1),
-    (
-        "dist/updater.js",
-        "        if (item) {\n            item.label = step;\n            item.enabled = exports.updateActions[step] !== undefined;\n        }",
-        1,
-    ),
-    (
-        "dist/tray.js",
-        "(count > 0 ? `${count}` : 'No') +\n                    ' agent' +\n                    (count === 1 ? '' : 's') +\n                    ' running'",
-        1,
-    ),
-    ("dist/main.js", "label: 'No agents running'", 1),
-    ("dist/main.js", "label: `Open ${electron_1.app.getName()}`", 1),
-    ("dist/main.js", "label: 'Quit'", 1),
-    ("dist/main.js", "buttons: ['Cancel', 'Quit']", 1),
-    ("dist/main.js", "title: 'Confirm Quit'", 1),
-    ("dist/main.js", "message: 'Are you sure you want to quit?'", 1),
-    ("dist/main.js", "detail: 'There may be agents or background tasks running.'", 1),
-    ("dist/provisionSplash.js", "Setting up WSL: ", 1),
-]
+from _ag_common import find_app_dir, get_resources_dir, read_installed_ag_version  # noqa: E402
+from antigravity_localization.asar import AsarArchive  # noqa: E402
+from antigravity_localization.native import NATIVE_EDITS  # noqa: E402
 
 _REGION_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("Overview", re.compile(r"(overview|battle-overview)", re.I)),
+    ("Feed / Side Questions", re.compile(r"(^feed-|side-question)", re.I)),
     ("Command Palette", re.compile(r"(command[-_]?palette|quick[-_]?open)", re.I)),
     ("Files / File Tree", re.compile(r"(file[-_]?tree|workspace[-_]?file|changed[-_]?files|\bfiles\b)", re.I)),
     ("Review / Diff", re.compile(r"(review|diff|hunk|patch)", re.I)),
@@ -103,142 +82,94 @@ def extract_embedded_bundle(
     member_name: str = "main.js",
 ) -> tuple[bytes, dict]:
     bin_path = Path(binary_path)
-    data = bin_path.read_bytes()
-    pos = len(data)
-    while True:
-        eocd = data.rfind(b"PK\x05\x06", 0, pos)
-        if eocd == -1:
-            break
-        if eocd + 22 <= len(data):
+    with bin_path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        pos = len(data)
+        while True:
+            eocd = data.rfind(b"PK\x05\x06", 0, pos)
+            if eocd == -1:
+                break
+            pos = eocd
+            if eocd + 22 > len(data):
+                continue
             _disk, _cd_disk, _n_disk, _n_total, cd_size, cd_off, cmt_len = struct.unpack_from(
                 "<HHHHIIH", data, eocd + 4
             )
             zip_start = eocd - cd_size - cd_off
             zip_end = eocd + 22 + cmt_len
-            if (
-                zip_start >= 0
-                and zip_end <= len(data)
-                and data[zip_start : zip_start + 4] in (b"PK\x03\x04", b"PK\x05\x06")
-            ):
-                try:
-                    with zipfile.ZipFile(io.BytesIO(data[zip_start:zip_end])) as zf:
-                        if member_name in zf.namelist():
-                            bundle_bytes = zf.read(member_name)
-                            return bundle_bytes, {
-                                "binary_path": str(bin_path),
-                                "binary_size": len(data),
-                                "zip_start_hex": hex(zip_start),
-                                "zip_end_hex": hex(zip_end),
-                                "zip_entries": len(zf.namelist()),
-                                "member": member_name,
-                                "bundle_size": len(bundle_bytes),
-                                "bundle_sha256_prefix": hashlib.sha256(bundle_bytes).hexdigest()[:16],
-                            }
-                except (zipfile.BadZipFile, KeyError, OSError):
-                    pass
-        pos = eocd
+            if (zip_start < 0 or zip_end > len(data)
+                    or data[zip_start : zip_start + 4] not in (b"PK\x03\x04", b"PK\x05\x06")):
+                continue
+            try:
+                with zipfile.ZipFile(io.BytesIO(data[zip_start:zip_end])) as zf:
+                    bundle_bytes = zf.read(member_name)
+                    return bundle_bytes, {
+                        "binary_path": str(bin_path),
+                        "binary_size": len(data),
+                        "zip_start_hex": hex(zip_start),
+                        "zip_end_hex": hex(zip_end),
+                        "zip_entries": len(zf.infolist()),
+                        "member": member_name,
+                        "bundle_size": len(bundle_bytes),
+                        "bundle_sha256_prefix": hashlib.sha256(bundle_bytes).hexdigest()[:16],
+                    }
+            except (zipfile.BadZipFile, KeyError, OSError):
+                continue
     raise ValueError(f"未在 {bin_path} 中找到包含 {member_name} 的内嵌 ZIP。")
 
 
-def read_asar_file(asar_path: Path, rel_path: str) -> bytes | None:
-    if not asar_path.is_file():
-        return None
-    parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
-    with asar_path.open("rb") as f:
-        size_buf = f.read(8)
-        if len(size_buf) < 8:
-            return None
-        _pickle_size, header_size = struct.unpack("<II", size_buf)
-        header_buf = f.read(header_size)
-        if len(header_buf) < max(8, header_size):
-            return None
-        _payload_size, json_len = struct.unpack("<II", header_buf[:8])
-        if 8 + json_len > len(header_buf):
-            return None
-        tree = json.loads(header_buf[8 : 8 + json_len].decode("utf-8"))
-        node = tree
-        for part in parts:
-            files_map = node.get("files") if isinstance(node, dict) else None
-            if not isinstance(files_map, dict) or part not in files_map:
-                return None
-            node = files_map[part]
-        if not isinstance(node, dict) or "offset" not in node or "size" not in node:
-            return None
-        offset = int(node["offset"])
-        size = int(node["size"])
-        f.seek(8 + header_size + offset)
-        return f.read(size)
-
-
-def _read_native_target(app_dir: Path, rel_path: str) -> tuple[str | None, str]:
-    resources_dir = (
-        app_dir / "Contents" / "Resources"
-        if sys.platform == "darwin"
-        else app_dir / "resources"
-    )
-    for asar_name in ("app.asar.disabled", "app.asar"):
-        asar_file = resources_dir / asar_name
-        raw = read_asar_file(asar_file, rel_path)
-        if raw is not None:
-            return raw.decode("utf-8", errors="replace").replace("\r\n", "\n"), asar_name
-    unpacked = resources_dir / "app" / Path(*rel_path.split("/"))
-    if unpacked.is_file():
-        return unpacked.read_text(encoding="utf-8", errors="replace"), "resources/app"
-    return None, "missing"
-
-
 def audit_native_anchors(app_dir: str | Path | None) -> list[dict]:
-    if not app_dir:
+    if not app_dir or not Path(app_dir).is_dir():
         return []
-    app_path = Path(app_dir)
-    if not app_path.exists():
-        return []
-    file_cache: dict[str, tuple[str | None, str]] = {}
-    results: list[dict] = []
-    for rel_path, anchor, expected_count in NATIVE_ANCHORS:
-        if rel_path not in file_cache:
-            file_cache[rel_path] = _read_native_target(app_path, rel_path)
-        content, source = file_cache[rel_path]
-        occ = content.count(anchor) if content is not None else 0
-        if content is None:
-            status = "missing_file"
-        elif occ == 0:
-            status = "drifted"
-        elif occ != expected_count:
-            status = "unexpected_count"
-        else:
-            status = "ok"
-        results.append(
-            {
-                "file": rel_path,
-                "anchor": anchor,
-                "expected_count": expected_count,
-                "occurrences": occ,
-                "source": source,
-                "status": status,
-            }
-        )
+    resources = Path(get_resources_dir(app_dir))
+    targets = tuple(dict.fromkeys(edit.path for edit in NATIVE_EDITS))
+    for source in ("app.asar", "app.asar.disabled"):
+        try:
+            raw = AsarArchive(resources / source).read_files(targets)
+        except (OSError, ValueError):
+            continue
+        break
+    else:
+        source = "resources/app"
+        raw = {}
+        for name in targets:
+            path = resources / "app" / name
+            if path.is_file():
+                raw[name] = path.read_bytes()
+
+    sources = {name: data.decode("utf-8", errors="replace").replace("\r\n", "\n") for name, data in raw.items()}
+    results = []
+    for edit in NATIVE_EDITS:
+        status, count = edit.match(sources.get(edit.path))
+        results.append({
+            "file": edit.path,
+            "anchor": edit.anchor,
+            "expected_count": 1,
+            "occurrences": count,
+            "source": source if edit.path in sources else "missing",
+            "status": status,
+        })
     return results
 
 
 def parse_dom_routing(dom_js_path: Path = RENDERER_DIR / "antigravity_dom.js") -> dict:
     src = dom_js_path.read_text(encoding="utf-8")
 
+    def literal_set(name):
+        match = re.search(rf"const\s+{name}\s*=\s*new Set\(\[([\s\S]*?)\]\)", src)
+        return set(re.findall(r"'([^']+)'", match.group(1))) if match else set()
+
     shell_testids: set[str] = set()
     shell_match = re.search(r"const\s+shell\s*=\s*\[([\s\S]*?)\]\.join", src)
     if shell_match:
         shell_testids.update(re.findall(r'data-testid="([^"]+)"', shell_match.group(1)))
-    shell_set_match = re.search(r"const\s+SHELL_TESTIDS\s*=\s*new Set\(\[([\s\S]*?)\]\)", src)
-    if shell_set_match:
-        shell_testids.update(re.findall(r"'([^']+)'", shell_set_match.group(1)))
+    shell_testids.update(literal_set("SHELL_TESTIDS"))
+    protected_testids = literal_set("HARD_PROTECTED_TESTIDS")
 
     all_referenced: set[str] = set(shell_testids)
     all_referenced.update(re.findall(r'data-testid="([^"]+)"', src))
     all_referenced.update(re.findall(r"(?:testId\([^)]+\)|tid)\s*[!=]==\s*'([^']+)'", src))
 
     for set_name in (
-        "HARD_PROTECTED_TESTIDS",
-        "SHELL_TESTIDS",
         "SELF_OWNED_MENU_TESTIDS",
         "MENU_SCOPED_TESTIDS",
         "FIXED_MENU_TRIGGER_TESTIDS",
@@ -250,14 +181,16 @@ def parse_dom_routing(dom_js_path: Path = RENDERER_DIR / "antigravity_dom.js") -
         "permissionButtons",
         "sidebarActions",
         "titlebarActions",
+        "SIDEBAR_MENU_TESTIDS",
+        "SIDEBAR_MENU_OPTIONS",
+        "APP_MENU_TESTIDS",
     ):
-        m = re.search(rf"const\s+{set_name}\s*=\s*new Set\(\[([\s\S]*?)\]\)", src)
-        if m:
-            all_referenced.update(re.findall(r"'([^']+)'", m.group(1)))
+        all_referenced.update(literal_set(set_name))
 
     return {
         "shell_testids": sorted(shell_testids),
-        "all_referenced_testids": sorted(all_referenced),
+        "all_referenced_testids": sorted(all_referenced - protected_testids),
+        "protected_testids": sorted(protected_testids),
     }
 
 
@@ -275,6 +208,10 @@ def _invoke_node_extractor(bundle_path: Path, renderer_dir: Path = RENDERER_DIR)
     return json.loads(proc.stdout)
 
 
+def review_contexts(item, protected):
+    return [context for context in item.get("contexts") or ("<root>",) if context not in protected]
+
+
 def run_audit(
     *,
     app_dir: str | Path | None = None,
@@ -282,7 +219,8 @@ def run_audit(
     bundle_path: str | Path | None = None,
     renderer_dir: Path = RENDERER_DIR,
 ) -> dict:
-    detected_app = Path(app_dir) if app_dir else (Path(find_app_dir()) if find_app_dir() else None)
+    install = app_dir or (find_app_dir() if not (bundle_path or language_server_path) else None)
+    detected_app = Path(install) if install else None
     if bundle_path:
         b_path = Path(bundle_path)
         raw_bytes = b_path.read_bytes()
@@ -316,6 +254,7 @@ def run_audit(
     dom_routing = parse_dom_routing(renderer_dir / "antigravity_dom.js")
     referenced_set = set(dom_routing["all_referenced_testids"])
     shell_set = set(dom_routing["shell_testids"])
+    protected_set = set(dom_routing["protected_testids"])
     bundle_testids = extracted["testids"]
     bundle_id_set = set(bundle_testids.keys())
     has_detail_template = bool(re.search(r"`\$\{[^}`]+\}-detail`", bundle_text))
@@ -325,6 +264,10 @@ def run_audit(
         for tid in referenced_set:
             if tid.endswith("-detail") and tid[:-7] in bundle_id_set:
                 resolved_bundle_ids.add(tid)
+
+    for prefix in ("customize-group-by-option-", "filter-sort-by-"):
+        if re.search(r"`" + re.escape(prefix) + r"\$\{[^}`]+\}`", bundle_text):
+            resolved_bundle_ids.update(tid for tid in referenced_set if tid.startswith(prefix))
 
     routed_in_bundle = sorted(referenced_set & resolved_bundle_ids)
     stale_routed = sorted(referenced_set - resolved_bundle_ids)
@@ -347,14 +290,13 @@ def run_audit(
         st["total_testids"] += 1
         if tid in referenced_set:
             st["routed_testids"] += 1
-        elif len(st["sample_unrouted_testids"]) < 12:
+        elif tid not in protected_set and len(st["sample_unrouted_testids"]) < 12:
             st["sample_unrouted_testids"].append(tid)
 
     matched_in_unrouted_contexts: list[dict] = []
     for item in extracted["candidates"].get("matched_items", []):
-        ctxs = item.get("contexts") or {}
         unrouted_ctxs = [
-            ctx for ctx in ctxs.keys() if ctx != "<root>" and ctx not in referenced_set
+            ctx for ctx in review_contexts(item, protected_set) if ctx != "<root>" and ctx not in referenced_set
         ]
         if unrouted_ctxs:
             matched_in_unrouted_contexts.append(
@@ -379,8 +321,10 @@ def run_audit(
                 )
 
     for item in extracted["candidates"].get("items", []):
-        ctxs = list((item.get("contexts") or {}).keys())
-        region = classify_ui_region(ctxs[0] if ctxs else "<root>")
+        ctxs = review_contexts(item, protected_set)
+        if not ctxs:
+            continue
+        region = classify_ui_region(ctxs[0])
         st = region_stats[region]
         st["unmatched_candidates"] += 1
         if len(st["top_unmatched"]) < 15:
@@ -396,6 +340,7 @@ def run_audit(
     native_anchors = audit_native_anchors(detected_app)
 
     return {
+        "app_version": read_installed_ag_version(detected_app) if detected_app else "",
         "bundle_meta": bundle_meta,
         "catalog_stats": extracted["catalog_stats"],
         "testid_stats": {
@@ -404,6 +349,7 @@ def run_audit(
             "dom_referenced_count": len(referenced_set),
             "routed_in_bundle_count": len(routed_in_bundle),
             "stale_routed_testids": stale_routed,
+            "protected_testids": sorted(protected_set),
         },
         "testids": bundle_testids,
         "candidates": {
@@ -449,11 +395,14 @@ def render_markdown_report(audit: dict, *, top: int = 150, diff: dict | None = N
     cat = audit["catalog_stats"]
     tstats = audit["testid_stats"]
     cands = audit["candidates"]
+    protected = set(tstats.get("protected_testids", ()))
     total_c = max(1, cands["total_unique"])
     matched_total = cands["matched_exact"] + cands["matched_formatter"]
+    version = audit.get("app_version")
+    title = f"Antigravity {version}" if version else "Antigravity"
 
     lines: list[str] = [
-        "# Antigravity 2.34.0 本地化离线审计报告",
+        f"# {title} 本地化离线审计报告",
         "",
         "## 一、全局量化总览",
         "",
@@ -463,8 +412,11 @@ def render_markdown_report(audit: dict, *, top: int = 150, diff: dict | None = N
         f"| 内嵌 ZIP 偏移 | `{meta['zip_start_hex']}` – `{meta['zip_end_hex']}`（共 `{meta['zip_entries']}` 个条目） |",
         f"| 词典规模 | 主词典 `{cat['dictionary']}` · 短词表 `{cat['core_words']}` · 额外标签 `{cat['extra_labels']}` |",
         f"| 静态 `data-testid` / `testId` | 共 `{tstats['total_unique']}` 个（DOM `data-testid`: `{tstats['dom_unique']}`，组件 prop: `{tstats['component_unique']}`） |",
-        f"| `antigravity_dom.js` 路由引用 | `shell` 直接白名单 `{tstats['shell_whitelist_count']}` 个；全部引用 `{tstats['dom_referenced_count']}` 个；命中当前 bundle `{tstats['routed_in_bundle_count']}` 个 |",
+        f"| `antigravity_dom.js` 标记引用 | 直接白名单 `{tstats['shell_whitelist_count']}` 个，结构或路由引用 `{tstats['dom_referenced_count']}` 个，当前包命中 `{tstats['routed_in_bundle_count']}` 个 |",
+        f"| 正文等受保护的固定标记 | `{len(protected)}` 个 |",
         f"| 静态 UI 英文候选（去重） | 共 `{cands['total_unique']}` 个（精确命中 `{cands['matched_exact']}` · 格式器命中 `{cands['matched_formatter']}` · 合计命中 `{matched_total}` / `{matched_total * 100 / total_c:.1f}%` · 未命中 `{cands['unmatched_count']}`） |",
+        "",
+        "静态候选用于定位代码位置。界面是否可见和实际汉化效果以对应组件的运行验证为准。",
         "",
     ]
 
@@ -522,16 +474,17 @@ def render_markdown_report(audit: dict, *, top: int = 150, diff: dict | None = N
         )
     lines.append("")
 
-    unmatched = cands.get("items") or []
+    unmatched = [(item, contexts) for item in cands.get("items") or []
+                 if (contexts := review_contexts(item, protected))]
     lines.extend([
         f"## 五、未命中词典的高频英文 UI 候选（Top {min(top, len(unmatched))} / 共 {len(unmatched)} 条）",
         "",
         "| # | 英文文案 | 次数 | 字段 | 上下文 `data-testid` |",
         "| ---: | :--- | ---: | :--- | :--- |",
     ])
-    for idx, item in enumerate(unmatched[:top], 1):
+    for idx, (item, contexts) in enumerate(unmatched[:top], 1):
         fields = ", ".join(f"`{f}`" for f in item["fields"])
-        ctxs = ", ".join(f"`{c}`" for c in list((item.get("contexts") or {}).keys())[:3])
+        ctxs = ", ".join(f"`{c}`" for c in contexts[:3])
         lines.append(
             f"| {idx} | `{_esc_md(item['text'])}` | {item['count']} | {fields} | {ctxs} |"
         )

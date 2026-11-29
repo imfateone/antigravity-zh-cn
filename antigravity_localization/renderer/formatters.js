@@ -117,7 +117,9 @@ const formats = (() => {
     ["No (tell the agent what to do instead)", "否 (告诉智能体改做什么)"],
     ["Allow", "允许"],
     ["Allow once", "仅本次允许"],
+    ["Allow Once", "仅本次允许"],
     ["Always allow", "始终允许"],
+    ["Always Allow", "始终允许"],
     ["Deny", "拒绝"],
     ["Run", "运行"],
     ["Skip", "跳过"],
@@ -692,6 +694,7 @@ const formats = (() => {
 
   return {
     shell: translateAppShellText,
+    dictionaryLabel: (text) => exactLabel(dictionaryMap, text),
     homeGreeting: translateHomeGreeting,
     composer: translateComposerText,
     status: translateChatStatusText,

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"></head>
+<body>
+<aside data-testid="settings-sidebar" id="settings">
+  <input id="settings-input" type="text" role="combobox" data-testid="settings-search-input"
+         aria-label="Search settings" placeholder="Search settings" value="Settings">
+  <p id="settings-empty" data-testid="settings-search-empty"></p>
+  <ul id="settings-results" data-testid="settings-search-results" aria-label="Settings search results"></ul>
+  <div id="role-change" title="Settings">Settings</div>
+  <div data-testid="agent-response" data-probe><button data-testid="settings-button" title="Settings">Settings</button></div>
+  <div data-testid="side-question-answer" data-probe><span title="Settings">Settings</span></div>
+  <div data-testid="feed-card-body" data-probe><p data-testid="feed-card-latest-reply" title="Settings">Settings</p></div>
+  <div data-testid="feed-details-plan-content" data-probe>Settings</div>
+  <div><h2>Workspaces</h2></div><div><div>
+    <button data-testid="settings-nav-item-Settings" title="Open" data-probe><span>Settings</span></button>
+  </div></div>
+</aside>
+
+<div data-testid="conversation-view">
+  <div data-testid="agent-remote-session-search">
+    <button id="count" data-testid="agent-remote-session-search-count" title="Show matching messages list">2+ matches</button>
+    <button id="older" data-testid="agent-remote-session-search-load-older">Load older</button>
+    <div data-testid="agent-remote-session-search-results">
+      <div data-testid="agent-remote-session-search-loading"><span id="loading">Searching messages…</span></div>
+      <div data-testid="agent-remote-session-search-error">
+        <span data-probe>Search failed</span>
+        <button id="retry" data-testid="agent-remote-session-search-retry">Retry</button>
+      </div>
+      <ul id="results" aria-label="Search results">
+        <li data-testid="agent-remote-session-search-result" data-probe>
+          <button data-testid="agent-remote-session-search-load-more" title="Settings">Load more results</button>
+        </li>
+      </ul>
+      <button id="more" data-testid="agent-remote-session-search-load-more">Load more results</button>
+      <div id="empty" data-testid="agent-remote-session-search-empty"></div>
+    </div>
+  </div>
+</div>
+
+<div data-testid="customize-sidebar-menu" class="agy-overlay" role="menu">
+  <div data-testid="customize-inbox-mode" role="menuitemcheckbox" id="inbox" aria-label="Inbox Mode">Inbox Mode</div>
+  <div data-testid="filter-sort-by" role="menuitem" id="sort" title="Locked while grouped by Status"><span>Sort By</span></div>
+  <div role="menuitem" data-probe>Settings</div>
+</div>
+<div class="agy-overlay" role="menu">
+  <div data-testid="filter-sort-by-custom" role="menuitemradio" id="manual">Manual Order</div>
+</div>
+<div class="agy-overlay" role="menu" data-testid="app-logo-menu">
+  <div role="menuitem" id="menu-zoom">Zoom</div>
+  <div role="menuitem" id="menu-updates">Check for Updates</div>
+</div>
+<div class="agy-overlay" role="menu" data-testid="app-logo-menu-file-submenu">
+  <div role="menuitem"><span id="menu-file">New Conversation</span><kbd data-probe>Ctrl+N</kbd></div>
+</div>
+<div data-testid="onboarding-auth-code-panel">
+  <p id="auth-instructions">Sign in in your browser, then paste the authorization code shown on the callback page.</p>
+  <div><label id="auth-label" for="onboarding-auth-code-input">Authorization code</label>
+    <input data-testid="onboarding-auth-code-input" id="onboarding-auth-code-input"
+           type="password" placeholder="Paste authorization code" value="Settings">
+  </div>
+  <div data-testid="onboarding-auth-code-error" data-probe>Settings</div>
+  <button id="authorize" data-testid="onboarding-auth-code-submit">Submit code</button>
+</div>
+<button id="options" data-testid="onboarding-other-options-toggle">Other sign-in options</button>
+<div data-testid="new-sidecar-modal">
+  <input id="automation-name" data-testid="new-sidecar-name" type="text" aria-label="Name"
+         placeholder="Untitled" value="Untitled">
+  <button id="trigger" data-testid="new-sidecar-add-trigger">Add trigger</button>
+</div>
+<button id="comment" data-testid="feed-details-comment-on-plan">Comment on plan</button>
+<div data-testid="feed-caught-up"><p id="feed-empty">You're all caught up</p></div>
+<section data-testid="customizations-installed-plugins">
+  <div><h3><button id="plugin-section" aria-expanded="true">Plugins</button></h3></div>
+  <div data-probe>Settings</div>
+</section>
+<div id="stream" class="prose"></div>
+
+<script src="__FIXTURE_JS_URL__"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const text = (id) => $(id).textContent;
+  function addText(id, ...parts) {
+    $(id).append(...parts.map(part => document.createTextNode(part)));
+  }
+  addText('settings-empty', 'No settings match “', 'No settings match “', '”');
+  addText('empty', 'No messages matching “', 'No matches', '”', ' in loaded messages.');
+
+  const response = fixture.steps(fixture.conversation(document.body)).parentElement;
+  const permission = fixture.container(
+    fixture.container(response, { 'data-testid': 'inline-permission-slot' }),
+    { 'data-testid': 'inline-permission-card', 'data-permission-surface': 'chat' },
+  );
+  const header = fixture.container(permission);
+  const badge = fixture.container(header, { 'data-testid': 'inline-permission-badge', id: 'permission' });
+  badge.textContent = 'Permission';
+  const decisions = fixture.container(permission, { role: 'group' });
+  function decision(id, scope, label) {
+    const button = document.createElement('button');
+    button.id = id;
+    button.setAttribute('data-testid', 'inline-permission-scope-' + scope);
+    button.setAttribute('data-decision-row', '');
+    const key = document.createElement('span');
+    key.textContent = '1';
+    button.append(key);
+    const slot = fixture.container(fixture.container(fixture.container(button)));
+    slot.append(label);
+    decisions.append(button);
+    return button;
+  }
+  decision('allow', 'once', 'Allow Once');
+  const resource = document.createElement('strong');
+  resource.textContent = 'Allow Once';
+  decision('named-permission', 'persistent', resource).setAttribute('data-probe', '');
+
+  const protectedElements = Array.from(document.querySelectorAll('[data-probe]'));
+  const raw = protectedElements.map(node => node.outerHTML);
+  let protectedWrites = 0;
+  const observer = new MutationObserver(records => { protectedWrites += records.length; });
+  for (const node of protectedElements) {
+    observer.observe(node, { subtree: true, characterData: true, attributes: true, childList: true });
+  }
+
+  const openTips = 16;
+  for (let i = 0; i < openTips; i++) {
+    fixture.container($('settings'), { id: 'trigger-' + i, 'aria-describedby': 'tooltip-' + i });
+    const tip = fixture.container(document.body, { id: 'tooltip-' + i, role: 'tooltip' });
+    tip.textContent = 'Settings';
+  }
+  let subtreeQueries = 0;
+  for (const method of ['querySelector', 'querySelectorAll']) {
+    const original = Element.prototype[method];
+    Element.prototype[method] = function (selector) {
+      if (this.hasAttribute('data-model-fragment') && selector.includes('aria-describedby')) subtreeQueries++;
+      return original.call(this, selector);
+    };
+  }
+</script>
+<script src="__LOC_JS_URL__"></script>
+<script>
+  async function settle(predicate, maxFrames = 80) {
+    for (let i = 0; i < maxFrames && !predicate(); i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    return predicate();
+  }
+
+  (async () => {
+    try {
+      if (!await settle(() => text('tooltip-15') === '设置' && $('role-change').title === '设置')) {
+        throw new Error('Tooltip and setting witnesses did not initialize');
+      }
+      const chunks = 200;
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < chunks; i++) {
+        const block = fixture.container(fragment, { 'data-model-fragment': '' });
+        fixture.container(block).textContent = 'Settings';
+      }
+      $('stream').append(fragment);
+      $('role-change').setAttribute('role', 'tooltip');
+      await settle(() => text('role-change') === 'Settings' && $('role-change').title === 'Settings', 16);
+      const afterTooltip = [text('role-change'), $('role-change').title];
+      $('role-change').setAttribute('role', 'button');
+      $('more').firstChild.data = 'Loading more results…';
+      await settle(() => text('role-change') === '设置' && text('more') === '正在加载更多结果…', 16);
+      window.__TEST_RESULT__ = {
+        labels: Object.fromEntries(
+          ['settings-empty', 'count', 'older', 'loading', 'retry', 'more', 'empty', 'inbox', 'sort', 'manual',
+            'menu-zoom', 'menu-updates', 'menu-file', 'auth-instructions', 'auth-label', 'authorize', 'options',
+            'trigger', 'comment', 'feed-empty', 'plugin-section', 'permission', 'allow']
+            .map(id => [id, text(id)]),
+        ),
+        settings: [$('settings-input').placeholder, $('settings-input').getAttribute('aria-label'), $('settings-input').value],
+        resultLabels: [$('settings-results').getAttribute('aria-label'), $('results').getAttribute('aria-label')],
+        sidebarLabels: [$('inbox').getAttribute('aria-label'), $('sort').title],
+        auth: [$('onboarding-auth-code-input').placeholder, $('onboarding-auth-code-input').value],
+        automation: [$('automation-name').placeholder, $('automation-name').getAttribute('aria-label'), $('automation-name').value],
+        afterTooltip,
+        reopened: [text('role-change'), $('role-change').title],
+        protectedWrites,
+        protectedEqual: protectedElements.every((node, index) => node.outerHTML === raw[index]),
+        streamProtected: Array.from($('stream').children).every(node => node.textContent === 'Settings'),
+        subtreeQueries,
+        chunks,
+      };
+      window.__TEST_DONE__ = true;
+    } catch (error) {
+      window.__TEST_ERROR__ = error.stack ?? String(error);
+    }
+  })();
+</script>
+</body>
+</html>

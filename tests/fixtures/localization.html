@@ -24,7 +24,24 @@
   </div>
   <div data-testid="conversation-view" id="home-pane">
     <div data-testid="home-greeting"><h1 class="home-greeting-title" id="home-greeting-title">Welcome back, Orabone. Where should we pick up?</h1></div>
+    <div data-testid="agent-remote-session-search">
+      <input id="chat-search" role="searchbox" data-testid="agent-remote-session-search-input"
+             aria-label="Search messages in this chat" placeholder="Search messages…" value="Search messages…">
+      <button id="chat-search-next" data-testid="agent-remote-session-search-next"
+              aria-label="Next match" aria-describedby="chat-search-tip"></button>
+      <div data-testid="agent-remote-session-search-results">
+        <button id="chat-search-result" data-testid="agent-remote-session-search-next"
+                aria-label="Next match">Next match</button>
+      </div>
+    </div>
+    <div data-testid="autoscroll-viewport">
+      <div data-testid="agent-remote-session-search">
+        <button id="chat-search-inline" data-testid="agent-remote-session-search-close"
+                aria-label="Close search"></button>
+      </div>
+    </div>
   </div>
+  <div role="tooltip" id="chat-search-tip">Next (newer) match (Enter)</div>
   <aside data-testid="sidebar-navigation-items">
     <a href="#" data-testid="new-conversation-button" id="sidebar-action">New Conversation</a>
     <a href="#" title="Open" id="sidebar-user-title">Open</a>
@@ -510,6 +527,14 @@ const waitFrames = (n = 2) => new Promise((resolve) => {
       tmbOptPal: document.getElementById('tmb-opt-pal').querySelector('span').textContent,
       tmbView: document.getElementById('tmb-view').textContent,
       tmbWin: document.getElementById('tmb-win').textContent,
+      chatSearchPlaceholder: document.getElementById('chat-search').placeholder,
+      chatSearchLabel: document.getElementById('chat-search').getAttribute('aria-label'),
+      chatSearchValue: document.getElementById('chat-search').value,
+      chatSearchNext: document.getElementById('chat-search-next').getAttribute('aria-label'),
+      chatSearchTip: document.getElementById('chat-search-tip').textContent,
+      chatSearchResult: document.getElementById('chat-search-result').getAttribute('aria-label'),
+      chatSearchResultText: document.getElementById('chat-search-result').textContent,
+      chatSearchInline: document.getElementById('chat-search-inline').getAttribute('aria-label'),
       homeGreetingTitle: document.getElementById('home-greeting-title').textContent,
       fakeChatGreeting: document.getElementById('fake-chat-greeting').textContent,
       selectSysDefault: document.getElementById('select-sys-default').textContent,

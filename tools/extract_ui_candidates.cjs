@@ -77,7 +77,7 @@ const REGEX_PREFIX_PUNC = new Set([
 ]);
 
 const COMPARE_OPS = new Set(["==", "===", "!=", "!=="]);
-const TESTID_KEYS = new Set(["data-testid", "dataTestId", "testId"]);
+const TESTID_KEYS = new Set(["data-testid", "dataTestId", "testId", "labelTestId"]);
 const DISPLAY_ATTR_KEYS = new Set([
   "aria-label",
   "title",
@@ -667,7 +667,7 @@ function extractCandidates(bundleSource, rendererDir) {
                   id: valTok.value,
                   kind: currentKey === "data-testid" ? "dom" : "component",
                 });
-                if (!ownTestId) ownTestId = valTok.value;
+                if (!ownTestId && currentKey !== "labelTestId") ownTestId = valTok.value;
               } else if (currentKey === "role") {
                 roleVal = valTok.value;
               } else if (captureDisplayProps) {

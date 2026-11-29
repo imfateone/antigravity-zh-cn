@@ -4,7 +4,7 @@
 
 **🌏 [English](README_EN.md) | 简体中文**
 
-一个为 Google Antigravity 桌面端提供完整中文界面的开源汉化补丁
+一个面向 Google Antigravity 桌面端的开源简体中文界面补丁
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
@@ -16,17 +16,17 @@
 
 ## 📖 项目简介
 
-**Antigravity 一键汉化补丁** - 为 Google Antigravity 桌面端提供完整的中文界面支持（基于 [MIMICTE/Antigravity-zh-CN](https://github.com/MIMICTE/Antigravity-zh-CN) 持续适配维护，遵循 MIT 协议）：
+**Antigravity 一键汉化补丁**基于 [MIMICTE/Antigravity-zh-CN](https://github.com/MIMICTE/Antigravity-zh-CN) 持续适配 Google Antigravity 桌面端，遵循 MIT 协议。
 - 🧭 **跨平台动态探测**：自动读取 `ANTIGRAVITY_APP_DIR`、Windows 安装注册表与常见目录、macOS 应用目录（`/Applications`、`~/Applications`）定位桌面端路径，不依赖固定盘符；
-- 🔄 **适配 Antigravity 2.33+/2.34+**：完整保留官方自动更新通道与扩展插件兼容性；
+- 🔄 **适配 Antigravity 2.36.0**。已在 Windows 官方包上验证安装、同版更新和还原。
 - 🐋 **无缝联动大肥鱼管家**：可在大肥鱼管家「反重力切号」与「工具更新」标签页一键克隆、拉取词典更新、执行汉化或还原英文。
 
 ## ✨ 核心特性
 
 - 🚀 **零外部依赖 (Zero Dependencies)** - 自带纯原生 Python 编写的 ASAR 解包与安全校验算法，仅依赖标准库，无需安装 Node.js、npm 或 `asar` 命令行工具
 - 🎯 **会话区默认零写入 & UI 槽位白名单** - 基于持久化会话宿主与硬保护边界，对用户消息、AI 裸回复/Markdown 正文、思考过程、产物预览、代码/终端、数学公式、编辑区（含 `contenteditable="plaintext-only"`）与表单提交值实行**默认零写入**；仅对已验证 UI 槽位（应用壳子、设置页、步骤状态触发器、文件汇总卡、反馈操作栏提示与时间戳、确认弹窗固定文案）做非破坏性 `Text.data` 与独立展示属性更新，绝不重写 `innerHTML` 或误翻 `2D`/`3D`/`1M` 等技术标识
-- ⚡ **一键部署与热更新** - 执行补丁后自动清理桌面端进程（精准跳过 Antigravity IDE）、原子替换解包目录并重启软件，实现“双击运行 → 享受中文”的无缝体验
-- 🛡️ **纯净可逆 & 失败自动回滚** - 内置跨进程文件锁、暂存目录原子切换与版本感知缓存清理；还原脚本可随时无损回滚至纯血官方英文版
+- ⚡ **一键部署与同版更新**。提前生成补丁，同版更新只替换内容有变化的文件。已应用当前补丁时可直接返回。
+- 🛡️ **还原与回滚**。安装和还原共用跨进程锁与暂存流程。文件切换失败时撤回已执行的改动，官方核心包保留供还原。
 - 🌐 **免 TUN 系统代理自动桥接 & 启动器保护** - 原生通过 Electron `resolveProxy` 读取系统代理与 PAC（支持任意端口与 Clash / v2rayN / Surge 等代理软件），安全透传给语言服务 `language_server`（可通过 `ANTIGRAVITY_DISABLE_SYSTEM_PROXY_BRIDGE=1` 关闭），同时自动识别并保留桌面自定义代理快捷方式（如 `pythonw.exe` 包装器）
 - 🧭 **全动态跨平台支持** - 原生支持 Windows 及 macOS（Intel 与 Apple Silicon）环境下的路径寻址与进程管理
 
@@ -79,14 +79,17 @@ cd antigravity-zh-cn
 
 本项目利用 Electron 框架机制实现非破坏性界面汉化：
 
-### 1. 免打包劫持 (Unpacked Patching)
-在暂存目录解包并完成注入后再原子切换为 `resources/app`，随后将官方 `app.asar` 重命名为 `app.asar.disabled`，使 Electron 直接加载汉化后的解包目录；若途中发生任何异常则自动清理暂存目录并保留原状态。
+### 1. 从官方包生成补丁
+
+初次汉化、迁移旧补丁和官方核心包更新时，脚本从官方 ASAR 构建暂存目录，包含 `app.asar.unpacked` 中索引引用的文件。预检通过后关闭目标客户端，切换 `resources/app`，再把官方 `app.asar` 保存为 `app.asar.disabled`。同版词典更新使用这份官方备份生成目标文件，只替换实际发生变化的文件。
 
 ### 2. 会话区默认零写入与分帧调度
 
 渲染器先确认节点属于已知 UI 槽位，再翻译单个 `Text.data` 或独立展示属性（`placeholder`、`title`、`aria-label`、`data-tooltip`、`data-title`）。会话正文、思考面板、产物预览、编辑区和表单业务值保留原文。思考 Portal 按元素身份与变更顺序日志保护：即便触发按钮在首次扫描前卸载、同批次连续改绑，或原面板移除/修改 ID、被同 ID 节点遮挡，正在显示的内容与属性仍保持零写入；触发器与原面板均卸载后，复用同 ID 的普通界面节点可正常汉化。
 
-全局观察器仅监听结构与有限展示属性，不开启全树 `characterData` 监听；文本观察器仅按需绑定至已授权动态 UI 节点，局部属性观察器负责保留节点脱离后应用自身的赋值。初次扫描、脱离子树清理、Portal 归属结算和翻译写入共享每帧 4 ms 目标预算。无头 Chromium 基准下，原位流式正文触发 0 条翻译观察记录，结构化正文插入触发 0 次子树查询。
+全局观察器仅监听结构与有限展示属性，不开启全树 `characterData` 监听；文本观察器仅按需绑定至已授权动态 UI 节点，局部属性观察器负责保留节点脱离后应用自身的赋值。初次扫描、脱离子树清理、Portal 归属结算和翻译写入共享每帧 4 ms 目标预算。无头 Chromium 基准下，原位流式正文触发 0 条翻译观察记录。提示浮层关闭时，结构化正文插入触发 0 次子树查询。
+
+2.36.0 的应用菜单、侧栏筛选、搜索结果控制、备用登录入口和新的权限卡按钮按控件定位。模型回复、侧边提问正文、动态摘要和搜索命中片段也有明确的保护边界。提示浮层打开时，每个新增子树集中检查一次当前浮层的引用。
 
 ### 3. 原生 ASAR 解析器与更新守护
 使用纯 Python 标准库实现 ASAR 解析器，内置路径穿越拦截、偏移越界检查与跨进程文件锁（防止汉化与还原并发冲突）；同时自动按语义化版本号比对清理过期的已安装更新包缓存，保留更高版本的待装更新包。
@@ -97,11 +100,12 @@ uv run --no-project python -m unittest discover -s tests -v
 # 或
 python -m unittest discover -s tests -v
 ```
-共包含 15 项测试套件，涵盖 ASAR 解包安全校验、补丁热更新与失败回滚、更新缓存版本守护、跨进程锁、自定义代理快捷方式保留、系统代理桥接（PAC 解析、WSL/显式代理跳过、超时 Fail-Open）、词典重复键与静态安全不变量检查、Node 纯文案格式化回归，以及基于真实无头 Chromium 的全量回归（正文零写入、Portal 历史归属与同 ID 复用、跨帧裁剪游标恢复、脱离子树跨微任务赋值保留、2,000 轮对话与 2,000 文本块流式零开销、2,000 个按钮冷启动与重挂载零闪回/无长任务）。需安装 Node.js 22+ 与 Chromium 内核浏览器（Chrome 或 Edge）以运行浏览器用例。
+测试覆盖 ASAR 外置依赖、同版增量更新与文件切换回滚。无头 Chromium 用例覆盖模型正文零写入、搜索查询保留、浮层角色变化后的文案恢复，以及提示浮层打开时的流式渲染性能。Node.js 22+ 与 Chromium 内核浏览器（Chrome 或 Edge）用于运行浏览器用例。
 
 ### 5. 维护与打包
 
-- [Antigravity-Patcher.py](Antigravity-Patcher.py) 负责安装、版本切换和注入；[Restore.py](Restore.py) 负责无损还原；[_ag_common.py](_ag_common.py) 提供跨平台寻址、进程控制、文件锁、自定义启动器快捷方式识别与更新缓存管理。
+- [Antigravity-Patcher.py](Antigravity-Patcher.py) 与 [Restore.py](Restore.py) 提供命令行入口。[desktop.py](antigravity_localization/desktop.py) 负责预检、文件切换与回滚，[asar.py](antigravity_localization/asar.py) 统一读取官方包与外置文件。
+- [native.py](antigravity_localization/native.py) 集中定义主进程替换规则。运行 `python tools/audit_localization.py --top 30` 可读取本机版本、检查同一份替换锚点并提取前端候选文案。可用 `--app-dir` 指定其他安装目录。
 - [catalog.js](antigravity_localization/renderer/catalog.js) 保存词典；[formatters.js](antigravity_localization/renderer/formatters.js) 处理时长、状态和动态文案模式。
 - [antigravity_dom.js](antigravity_localization/renderer/antigravity_dom.js) 定义 Antigravity DOM 槽位与正文硬保护边界；[engine.js](antigravity_localization/renderer/engine.js) 负责分帧调度、属性/文本写入和节点生命周期。
 - [mount_walk.js](antigravity_localization/renderer/mount_walk.js) 在节点或祖先被跨帧移除时保持后续扫描不中断；[portal_registry.js](antigravity_localization/renderer/portal_registry.js) 按元素身份和变更顺序日志管理思考面板保护。
@@ -112,7 +116,7 @@ python -m unittest discover -s tests -v
 
 - **对话正文与思考内容保持原文** - 为严格保障“正文零写入”、避免篡改代码/技术词与用户数据，用户发送的消息、AI 回复正文、思考过程日志及产物预览正文均按设计保持原文，仅汉化前端 UI 界面壳子与已验证控件槽位
 - **多平台支持** - 已支持 Windows 及 macOS（Intel 与 Apple Silicon），Linux 暂未适配
-- **版本依赖** - 当前 DOM 槽位适配面向 Antigravity 2.34；客户端升级后，新增或结构变更的未识别 UI 槽位将安全回退并保留英文原文
+- **版本依赖**。当前验证基线为 Windows Antigravity 2.36.0。未识别的 UI 槽位会显示官方文案。原生菜单依赖的锚点发生变化时，菜单和更新状态会一起使用官方实现。
 
 ## 📸 效果展示
 
@@ -145,7 +149,7 @@ python -m unittest discover -s tests -v
 
 ### 🛡️ 本地文件变更范围
 
-1. **`resources/app`（解包目录）** - 向 `dist/preload.js`、`dist/menu.js` 与 `dist/languageServer.js` 注入本地化与系统代理桥接脚本（带唯一标记，支持幂等热更新），并替换 `dist/tray.js`、`dist/main.js`、`dist/provisionSplash.js`、`dist/loadingOverlay.js` 中的托盘、退出确认框与启动页固定文案
+1. **`resources/app`（解包目录）** 保存补丁生成的前端与主进程脚本，涵盖原生菜单、更新状态、系统代理桥接、托盘、退出确认框和 WSL 配置窗口。
 2. **`resources/app.asar.disabled`** - 原封不动保留官方原始 `app.asar` 备份，供还原或版本校验使用
 
 ### 关于免安装可执行版 (Windows .exe / macOS 二进制文件)

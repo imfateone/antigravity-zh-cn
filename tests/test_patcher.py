@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -16,6 +17,9 @@ if str(REPO_DIR) not in sys.path:
 
 import _ag_common
 import Restore
+from antigravity_localization import build_preload, desktop, renderer_source
+from antigravity_localization.asar import AsarArchive, filesystem_path
+from antigravity_localization.native import MENU_EDITS, patched_sources
 
 
 def _load_patcher():
@@ -27,10 +31,11 @@ def _load_patcher():
 
 
 Patcher = _load_patcher()
+DOM_TRANSLATOR_INJECTION = build_preload()
 
 
-def _build_synthetic_asar(out_path: Path, files_content: dict[str, bytes]) -> None:
-    """Build a minimal valid Electron .asar archive (supports flat or 1-level relative keys)."""
+def _build_synthetic_asar(out_path: Path, files_content: dict[str, bytes], *, unpacked=()) -> None:
+    """Build an Electron archive with optional external entries."""
     tree: dict = {}
     blobs: list[bytes] = []
     offset = 0
@@ -39,9 +44,16 @@ def _build_synthetic_asar(out_path: Path, files_content: dict[str, bytes]) -> No
         cur = tree
         for folder in parts[:-1]:
             cur = cur.setdefault(folder, {"files": {}})["files"]
-        cur[parts[-1]] = {"size": len(content), "offset": str(offset)}
-        blobs.append(content)
-        offset += len(content)
+        if rel in unpacked:
+            cur[parts[-1]] = {"size": len(content), "unpacked": True}
+            archive_name = out_path.stem if out_path.suffix == ".disabled" else out_path.name
+            target = out_path.with_name(archive_name + ".unpacked") / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        else:
+            cur[parts[-1]] = {"size": len(content), "offset": str(offset)}
+            blobs.append(content)
+            offset += len(content)
 
     header_bytes = json.dumps({"files": tree}, separators=(",", ":")).encode("utf-8")
     pad = (-len(header_bytes)) % 4
@@ -68,23 +80,34 @@ class TestAntigravityZhPatcher(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             asar_ok = root / "ok.asar"
+            external_name = "node_modules/example/" + "x" * 120 + ".js"
             _build_synthetic_asar(
                 asar_ok,
                 {
                     "package.json": b'{"name":"antigravity","version":"2.34.0"}',
                     "dist/preload.js": b"// preload base\n",
+                    external_name: b"// external module",
                 },
+                unpacked=(external_name,),
             )
-            dest = root / "out"
-            Patcher.extract_asar(str(asar_ok), str(dest))
-            self.assertEqual(json.loads((dest / "package.json").read_text(encoding="utf-8"))["version"], "2.34.0")
-            self.assertTrue((dest / "dist" / "preload.js").is_file())
+            # The external entry fits under the install root but exceeds Win32 MAX_PATH in staging.
+            dest = root / ("stage-" + "x" * 105) / "app"
+            dest.parent.mkdir()
+            extended = filesystem_path(dest)
+            try:
+                AsarArchive(asar_ok).extract(dest, {})
+                self.assertEqual(json.loads((dest / "package.json").read_text(encoding="utf-8"))["version"], "2.34.0")
+                self.assertTrue((dest / "dist" / "preload.js").is_file())
+                self.assertEqual((extended / external_name).read_bytes(), b"// external module")
+            finally:
+                if extended.is_dir():
+                    shutil.rmtree(extended)
 
-            for evil_name in ("../escape.txt", r"..\escape.txt", "/abs.txt", "a/b.txt", ".."):
+            for evil_name in ("../escape.txt", r"..\escape.txt", "/abs.txt", "a/b.txt", "..", "file:alternate"):
                 evil_asar = root / "evil.asar"
                 _build_malicious_asar(evil_asar, evil_name)
                 with self.assertRaises(ValueError):
-                    Patcher.extract_asar(str(evil_asar), str(root / "dest_evil"))
+                    AsarArchive(evil_asar).extract(root / "dest_evil", {})
                 self.assertFalse((root / "escape.txt").exists())
 
     def test_apply_patch_normal_and_rollback_on_failure(self):
@@ -98,19 +121,21 @@ class TestAntigravityZhPatcher(unittest.TestCase):
                 {
                     "package.json": b'{"name":"antigravity","version":"2.34.0"}',
                     "dist/preload.js": b"console.log('preload');\n",
-                    "dist/menu.js": b"const submenuItem = appMenu.items.find((item) => item.label === submenuLabel);\n",
-                    "dist/languageServer.js": b"exports.startLanguageServer = async function startLanguageServer() {};\n",
-                    "dist/updater.js": b"exports.init = () => {};\n",
+                    "dist/menu.js": "\n".join(edit.anchor for edit in MENU_EDITS if edit.path == "dist/menu.js").encode(),
+                    "dist/languageServer.js": b"async function startLanguageServer() {}\n",
+                    "dist/updater.js": MENU_EDITS[-1].anchor.encode(),
                     "dist/tray.js": b"const a = 'Show Antigravity'; const b = 'Quit';\n",
                     "dist/main.js": b"const q = { title: 'Confirm Quit' };\n",
+                    "node_modules/example/index.js": b"exports.ready = true;\n",
                 },
+                unpacked=("node_modules/example/index.js",),
             )
             (res_dir / "app-update.yml.disabled").write_text("provider: generic\n", encoding="utf-8")
 
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
-                 mock.patch.object(Patcher, "stop_antigravity_desktop_processes", lambda *a, **kw: None), \
-                 mock.patch.object(Patcher, "ensure_desktop_shortcut", lambda *a, **kw: None), \
-                 mock.patch.object(Patcher, "cleanup_stale_updater_cache", lambda *a, **kw: []):
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes"), \
+                 mock.patch.object(desktop, "ensure_desktop_shortcut"), \
+                 mock.patch.object(desktop, "cleanup_stale_updater_cache", return_value=[]):
                 ok = Patcher.apply_patch(relaunch=False)
 
             self.assertTrue(ok)
@@ -118,6 +143,8 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             self.assertTrue((res_dir / "app.asar.disabled").is_file())
             self.assertTrue((res_dir / "app-update.yml").is_file())
             self.assertFalse((res_dir / "app-update.yml.disabled").exists())
+            external = res_dir / "app" / "node_modules" / "example" / "index.js"
+            self.assertEqual(external.read_bytes(), b"exports.ready = true;\n")
             self.assertIn(
                 "Antigravity Chinese Localization Engine",
                 (res_dir / "app" / "dist" / "preload.js").read_text(encoding="utf-8"),
@@ -146,22 +173,41 @@ class TestAntigravityZhPatcher(unittest.TestCase):
                 "// Antigravity Chinese Localization Engine - System Proxy Bridge\nlegacyBridge();\n",
                 encoding="utf-8",
             )
+            stale_files = {path: path.read_bytes() for path in (preload, ls_js)}
+            original_replace = Path.replace
+
+            def fail_second_file(source, target):
+                if source.name.startswith("file-") and target == ls_js:
+                    raise PermissionError("selective update failed")
+                return original_replace(source, target)
+
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
-                 mock.patch.object(Patcher, "stop_antigravity_desktop_processes", lambda *a, **kw: None), \
-                 mock.patch.object(Patcher, "ensure_desktop_shortcut", lambda *a, **kw: None), \
-                 mock.patch.object(Patcher, "cleanup_stale_updater_cache", lambda *a, **kw: []):
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes"), \
+                 mock.patch.object(Path, "replace", fail_second_file):
+                self.assertFalse(Patcher.apply_patch(relaunch=False))
+            self.assertEqual({path: path.read_bytes() for path in stale_files}, stale_files)
+
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes") as stop, \
+                 mock.patch.object(desktop, "ensure_desktop_shortcut"), \
+                 mock.patch.object(desktop, "cleanup_stale_updater_cache", return_value=[]):
+                with mock.patch.object(AsarArchive, "extract", side_effect=AssertionError("unexpected extraction")):
+                    self.assertTrue(Patcher.apply_patch(relaunch=False))
+                stop.assert_called_once()
+                stop.reset_mock()
                 self.assertTrue(Patcher.apply_patch(relaunch=False))
+                stop.assert_not_called()
             localized_preload = preload.read_text(encoding="utf-8")
             self.assertEqual(localized_preload.count("// Antigravity Chinese Localization Engine"), 1)
             self.assertNotIn("legacyRenderer", localized_preload)
-            self.assertIn(Patcher.DOM_TRANSLATOR_INJECTION, localized_preload)
+            self.assertIn(DOM_TRANSLATOR_INJECTION, localized_preload)
             bridged_ls = ls_js.read_text(encoding="utf-8")
             self.assertEqual(
                 bridged_ls.count("// Antigravity Chinese Localization Engine - System Proxy Bridge"),
                 1,
             )
             self.assertNotIn("legacyBridge", bridged_ls)
-            self.assertIn(Patcher.SYSTEM_PROXY_INJECTION, bridged_ls)
+            self.assertIn(renderer_source("system_proxy.js"), bridged_ls)
 
             # Simulate an official update delivering a corrupt app.asar while unpacked app exists:
             # rollback must keep existing unpacked app & new app.asar intact and leave no staging dir.
@@ -170,15 +216,68 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             marker_file.write_text("existing-app-preserved", encoding="utf-8")
 
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
-                 mock.patch.object(Patcher, "stop_antigravity_desktop_processes", lambda *a, **kw: None), \
-                 mock.patch.object(Patcher, "ensure_desktop_shortcut", lambda *a, **kw: None), \
-                 mock.patch.object(Patcher, "cleanup_stale_updater_cache", lambda *a, **kw: []):
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes") as stop:
                 ok_fail = Patcher.apply_patch(relaunch=False)
+                stop.assert_not_called()
 
             self.assertFalse(ok_fail)
             self.assertEqual(marker_file.read_text(encoding="utf-8"), "existing-app-preserved")
             self.assertTrue(asar_path.exists())
-            self.assertEqual(list(res_dir.glob("app.staging.*")), [])
+            self.assertEqual(list(res_dir.glob(".ag-zh-stage-*")), [])
+
+    def test_preflight_rejects_missing_renderer_or_external_file_without_stopping(self):
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = Path(td)
+            resources = app_dir / "resources"
+            archive = resources / "app.asar"
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes") as stop:
+                _build_synthetic_asar(archive, {"package.json": b'{"version":"2.36.0"}'})
+                self.assertFalse(Patcher.apply_patch(relaunch=False))
+                _build_synthetic_asar(archive, {
+                    "package.json": b'{"version":"2.36.0"}',
+                    "dist/preload.js": b"// preload",
+                    "node_modules/example/index.js": b"// external",
+                }, unpacked=("node_modules/example/index.js",))
+                (resources / "app.asar.unpacked" / "node_modules" / "example" / "index.js").unlink()
+                self.assertFalse(Patcher.apply_patch(relaunch=False))
+                stop.assert_not_called()
+            self.assertTrue(archive.is_file())
+            self.assertFalse((resources / "app").exists())
+            self.assertFalse((resources / "app.asar.disabled").exists())
+            self.assertEqual(list(resources.glob(".ag-zh-stage-*")), [])
+
+    def test_patch_rolls_back_directory_and_previous_backup_when_publishing_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = Path(td)
+            resources = app_dir / "resources"
+            archive = resources / "app.asar"
+            backup = resources / "app.asar.disabled"
+            _build_synthetic_asar(archive, {
+                "package.json": b'{"version":"2.36.0"}', "dist/preload.js": b"// official",
+            })
+            original = archive.read_bytes()
+            backup.write_bytes(b"previous official archive")
+            current = resources / "app" / "sentinel"
+            current.parent.mkdir()
+            current.write_bytes(b"previous patched tree")
+
+            replace = Path.replace
+
+            def fail_archive_move(source, target):
+                if source == archive and target == backup:
+                    raise PermissionError("injected switch failure")
+                return replace(source, target)
+
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes"), \
+                 mock.patch.object(Path, "replace", fail_archive_move):
+                self.assertFalse(Patcher.apply_patch(relaunch=False))
+
+            self.assertEqual(archive.read_bytes(), original)
+            self.assertEqual(backup.read_bytes(), b"previous official archive")
+            self.assertEqual(current.read_bytes(), b"previous patched tree")
+            self.assertEqual(list(resources.glob(".ag-zh-stage-*")), [])
 
     def test_restore_preserves_newer_official_asar_and_handles_missing(self):
         with tempfile.TemporaryDirectory() as td:
@@ -194,9 +293,11 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             _build_synthetic_asar(disabled_path, {"package.json": b'{"version":"2.33.0"}'})
             unpacked_dir.mkdir()
             (unpacked_dir / "old.txt").write_text("old", encoding="utf-8")
+            (unpacked_dir / "package.json").write_text('{"version":"2.33.0"}', encoding="utf-8")
+            self.assertEqual(_ag_common.read_installed_ag_version(str(app_dir)), "2.34.0")
 
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
-                 mock.patch.object(Restore, "stop_antigravity_desktop_processes", lambda *a, **kw: None):
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes"):
                 self.assertTrue(Restore.restore(relaunch=False))
 
             self.assertTrue(asar_path.is_file())
@@ -209,7 +310,7 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             unpacked_dir.mkdir()
             (unpacked_dir / "patched.txt").write_text("zh", encoding="utf-8")
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
-                 mock.patch.object(Restore, "stop_antigravity_desktop_processes", lambda *a, **kw: None):
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes"):
                 self.assertTrue(Restore.restore(relaunch=False))
             self.assertTrue(asar_path.is_file())
             self.assertFalse(disabled_path.exists())
@@ -220,9 +321,26 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             unpacked_dir.mkdir()
             (unpacked_dir / "only_copy.txt").write_text("keep", encoding="utf-8")
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": str(app_dir)}), \
-                 mock.patch.object(Restore, "stop_antigravity_desktop_processes", lambda *a, **kw: None):
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes") as stop:
                 self.assertFalse(Restore.restore(relaunch=False))
+                stop.assert_not_called()
             self.assertTrue((unpacked_dir / "only_copy.txt").is_file())
+
+    def test_restore_keeps_official_update_that_arrives_during_shutdown(self):
+        with tempfile.TemporaryDirectory() as td:
+            resources = Path(td) / "resources"
+            archive = resources / "app.asar"
+            backup = resources / "app.asar.disabled"
+            _build_synthetic_asar(backup, {"package.json": b'{"version":"2.34.0"}'})
+
+            def updater_finishes(*args, **kwargs):
+                _build_synthetic_asar(archive, {"package.json": b'{"version":"2.36.0"}'})
+
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DIR": td}), \
+                 mock.patch.object(desktop, "stop_antigravity_desktop_processes", side_effect=updater_finishes):
+                self.assertFalse(Restore.restore(relaunch=False))
+            self.assertTrue(backup.exists())
+            self.assertEqual(_ag_common.read_installed_ag_version(td), "2.36.0")
 
     def test_cleanup_stale_updater_cache_version_guard(self):
         with tempfile.TemporaryDirectory() as td:
@@ -310,7 +428,7 @@ class TestAntigravityZhPatcher(unittest.TestCase):
         """静态守卫：词典无重名覆盖，且注入脚本不含 innerHTML / .value 写入、dead shadowRoot 或全树 characterData。"""
         import re
 
-        js = Patcher.DOM_TRANSLATOR_INJECTION
+        js = DOM_TRANSLATOR_INJECTION
         m = re.search(r"const dictionary = \{(.*?)\n\};", js, re.S)
         self.assertIsNotNone(m, "dictionary block missing")
         seen: dict[str, str] = {}
@@ -396,7 +514,7 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             js_file = root / "loc.js"
             html_file = root / "page.html"
             runner_file = FIXTURES_DIR / "chromium_runner.cjs"
-            js_file.write_text(Patcher.DOM_TRANSLATOR_INJECTION, encoding="utf-8")
+            js_file.write_text(DOM_TRANSLATOR_INJECTION, encoding="utf-8")
             html_contents = html_content.replace("__LOC_JS_URL__", js_file.as_uri())
             fixture_script = FIXTURES_DIR / "antigravity_dom_fixture.js"
             html_contents = html_contents.replace("__FIXTURE_JS_URL__", fixture_script.as_uri())
@@ -450,6 +568,14 @@ class TestAntigravityZhPatcher(unittest.TestCase):
         self.assertEqual(res["tmbOptPal"], "命令面板")
         self.assertEqual(res["tmbView"], "视图")
         self.assertEqual(res["tmbWin"], "窗口")
+        self.assertEqual(res["chatSearchPlaceholder"], "搜索消息…")
+        self.assertEqual(res["chatSearchLabel"], "搜索本对话中的消息")
+        self.assertEqual(res["chatSearchValue"], "Search messages…")
+        self.assertEqual(res["chatSearchNext"], "下一条匹配")
+        self.assertEqual(res["chatSearchTip"], "下一条匹配（Enter）")
+        self.assertEqual(res["chatSearchResult"], "Next match")
+        self.assertEqual(res["chatSearchResultText"], "Next match")
+        self.assertEqual(res["chatSearchInline"], "Close search")
         self.assertEqual(res["homeGreetingTitle"], "欢迎回来，Orabone。我们从哪里继续？")
         self.assertEqual(res["fakeChatGreeting"], "Welcome back, Orabone. Where should we pick up?")
         self.assertEqual(res["selectSysDefault"], "系统默认")
@@ -623,6 +749,46 @@ class TestAntigravityZhPatcher(unittest.TestCase):
         for scenario, passed in result.items():
             with self.subTest(scenario=scenario):
                 self.assertTrue(passed)
+
+    def test_chromium_236_ui_protection_and_streaming_with_open_tooltips(self):
+        html = (FIXTURES_DIR / "review_236.html").read_text(encoding="utf-8")
+        results = self._run_in_headless_chromium(html)
+        self.assertEqual(results["labels"], {
+            "settings-empty": "找不到与“No settings match “”匹配的设置",
+            "count": "2+ 条匹配",
+            "older": "加载更早的消息",
+            "loading": "正在搜索消息…",
+            "retry": "重试",
+            "more": "正在加载更多结果…",
+            "empty": "找不到与“No matches”匹配的消息（仅搜索已加载的消息）。",
+            "inbox": "收件箱模式",
+            "sort": "排序方式",
+            "manual": "手动排序",
+            "menu-zoom": "缩放",
+            "menu-updates": "检查更新",
+            "menu-file": "新建对话",
+            "auth-instructions": "在浏览器中登录，然后粘贴回调页面上显示的授权码。",
+            "auth-label": "授权码",
+            "authorize": "提交授权码",
+            "options": "其他登录方式",
+            "trigger": "添加触发器",
+            "comment": "评论计划",
+            "feed-empty": "已处理完毕",
+            "plugin-section": "插件",
+            "permission": "权限",
+            "allow": "1仅本次允许",
+        })
+        self.assertEqual(results["settings"], ["搜索设置", "搜索设置", "Settings"])
+        self.assertEqual(results["resultLabels"], ["设置搜索结果", "搜索结果"])
+        self.assertEqual(results["sidebarLabels"], ["收件箱模式", "按状态分组时无法更改排序"])
+        self.assertEqual(results["auth"], ["粘贴授权码", "Settings"])
+        self.assertEqual(results["automation"], ["未命名", "名称", "Untitled"])
+        self.assertEqual(results["afterTooltip"], ["Settings", "Settings"])
+        self.assertEqual(results["reopened"], ["设置", "设置"])
+        self.assertEqual(results["protectedWrites"], 0)
+        self.assertTrue(results["protectedEqual"])
+        self.assertTrue(results["streamProtected"])
+        self.assertLessEqual(results["subtreeQueries"], results["chunks"])
 
     def test_chromium_portal_history_before_display_writes(self):
         html = (FIXTURES_DIR / "portal_history.html").read_text(encoding="utf-8")
@@ -807,8 +973,8 @@ class TestAntigravityZhPatcher(unittest.TestCase):
                     check=True,
                 )
 
-                with mock.patch.object(Patcher, "get_desktop_dir", lambda: str(desktop)):
-                    Patcher.ensure_desktop_shortcut(str(exe_path))
+                with mock.patch.object(_ag_common, "get_desktop_dir", lambda: str(desktop)):
+                    _ag_common.ensure_desktop_shortcut(str(exe_path))
                     info = _ag_common.read_windows_shortcut(str(lnk))
                     self.assertIsNotNone(info)
                     self.assertEqual(Path(info["TargetPath"]).resolve(), wrapper_exe.resolve())
@@ -819,7 +985,7 @@ class TestAntigravityZhPatcher(unittest.TestCase):
                     self.assertTrue(info["IconLocation"].startswith(str(exe_path)))
 
                     # Second call must be completely idempotent
-                    Patcher.ensure_desktop_shortcut(str(exe_path))
+                    _ag_common.ensure_desktop_shortcut(str(exe_path))
                     info2 = _ag_common.read_windows_shortcut(str(lnk))
                     self.assertEqual(info2["Arguments"], info["Arguments"])
                     self.assertEqual(info2["TargetPath"], info["TargetPath"])
@@ -837,29 +1003,21 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             check=True,
         )
 
-    def test_replace_in_file_reports_zero_hit_without_writing(self):
-        import tempfile
+    def test_native_menu_edits_fall_back_together_when_an_anchor_drifts(self):
+        official = {
+            "dist/preload.js": b"// preload",
+            "dist/menu.js": "\n".join(edit.anchor for edit in MENU_EDITS if edit.path == "dist/menu.js").encode(),
+            "dist/updater.js": b"// updater with new structure",
+            "dist/main.js": b"const labels = { label: 'Quit' };\r\n",
+        }
+        result = patched_sources(official)
+        self.assertEqual(result["dist/menu.js"], official["dist/menu.js"])
+        self.assertEqual(result["dist/updater.js"], official["dist/updater.js"])
+        self.assertIn("label: '退出'", result["dist/main.js"].decode())
+        self.assertIn(DOM_TRANSLATOR_INJECTION, result["dist/preload.js"].decode())
 
-        with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "tray.js"
-            original = "console.log('keep intact');\n"
-            p.write_text(original, encoding="utf-8")
-
-            self.assertEqual(Patcher.replace_in_file(str(p), "'Missing'", "'缺失'", optional=True), "not_found")
-            self.assertEqual(p.read_text(encoding="utf-8"), original)
-
-            self.assertEqual(Patcher.replace_in_file(str(p), "'keep intact'", "'保持原样'"), "applied")
-            self.assertIn("'保持原样'", p.read_text(encoding="utf-8"))
-            self.assertEqual(Patcher.replace_in_file(str(p), "'keep intact'", "'保持原样'"), "already_applied")
-
-            dup = Path(tmp) / "dup.js"
-            dup_original = "find('a');\nfind('a');\n"
-            dup.write_text(dup_original, encoding="utf-8")
-            self.assertEqual(
-                Patcher.replace_in_file(str(dup), "find('a')", "find('b')", expected_count=1),
-                "unexpected_count",
-            )
-            self.assertEqual(dup.read_text(encoding="utf-8"), dup_original)
+        official["dist/main.js"] *= 2
+        self.assertEqual(patched_sources(official)["dist/main.js"], official["dist/main.js"])
 
     def test_chromium_overview_and_p0_regressions(self):
         html = (FIXTURES_DIR / "overview_and_p0.html").read_text(encoding="utf-8")
@@ -1079,7 +1237,7 @@ class TestAntigravityZhPatcher(unittest.TestCase):
         self.assertGreaterEqual(res["p1LateTranslatedInFrames"], 0)
         self.assertLessEqual(res["p1LateTranslatedInFrames"], 3)
 
-    def test_inject_all_translations_patches_native_menu_and_updater_idempotently(self):
+    def test_native_patch_plan_builds_valid_javascript(self):
         import shutil
         import subprocess
         with tempfile.TemporaryDirectory() as tmp:
@@ -1124,8 +1282,11 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             main_p.write_text("const l = 'Quit';\n", encoding="utf-8")
             splash_p.write_text("const p = 'Setting up WSL: ';\n", encoding="utf-8")
 
-            Patcher._inject_all_translations(str(app_dir))
-            Patcher._inject_all_translations(str(app_dir))
+            official = {p.relative_to(app_dir).as_posix(): p.read_bytes() for p in dist.glob("*.js")}
+            patched = patched_sources(official)
+            self.assertEqual(patched_sources(official), patched)
+            for name, content in patched.items():
+                (app_dir / name).write_bytes(content)
 
             menu_txt = menu_p.read_text(encoding="utf-8")
             updater_txt = updater_p.read_text(encoding="utf-8")
@@ -1133,7 +1294,8 @@ class TestAntigravityZhPatcher(unittest.TestCase):
             self.assertEqual(menu_txt.count("menuItem.__agUpdateStep ?? menuItem.__agOrigLabel ?? menuItem.label"), 1)
             self.assertEqual(menu_txt.count("Antigravity Chinese Localization Engine - Menu"), 1)
             self.assertEqual(updater_txt.count("item.__agUpdateStep = step;"), 1)
-            self.assertIn("'Checking for Updates...': '正在检查更新...'", updater_txt)
+            self.assertIn("exports._agTranslateUpdateStep?.(step) ?? step", updater_txt)
+            self.assertIn("'Checking for Updates...': '正在检查更新...'", menu_txt)
 
             node = shutil.which("node")
             if node:
