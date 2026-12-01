@@ -19,7 +19,7 @@ import _ag_common
 import Restore
 from antigravity_localization import build_preload, desktop, renderer_source
 from antigravity_localization.asar import AsarArchive, filesystem_path
-from antigravity_localization.native import MENU_EDITS, patched_sources
+from antigravity_localization.native import MENU_EDITS, SWARM_EDIT, patched_sources
 
 
 def _load_patcher():
@@ -785,6 +785,8 @@ class TestAntigravityZhPatcher(unittest.TestCase):
         self.assertEqual(results["automation"], ["未命名", "名称", "Untitled"])
         self.assertEqual(results["afterTooltip"], ["Settings", "Settings"])
         self.assertEqual(results["reopened"], ["设置", "设置"])
+        self.assertEqual(results["swarm"], ["蜂群", "蜂群", "蜂群", "蜂群", "蜂群标签页"])
+        self.assertEqual(results["swarmReused"], ["Swarm", "Swarm", "Swarm", "Swarm", "Swarm tab"])
         self.assertEqual(results["protectedWrites"], 0)
         self.assertTrue(results["protectedEqual"])
         self.assertTrue(results["streamProtected"])
@@ -1002,6 +1004,32 @@ class TestAntigravityZhPatcher(unittest.TestCase):
              str(REPO_DIR / "antigravity_localization" / "renderer")],
             check=True,
         )
+
+    def test_swarm_sidecar_assets_in_node(self):
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        redirects = (
+            "const REDIRECT_STATUSES = new Set([302]);\n"
+            + SWARM_EDIT.anchor
+            + "\n    }\n    return response;\n}\nmodule.exports = pluginResponse;\n"
+        ).encode("utf-8")
+        official = {"dist/preload.js": b"// preload", SWARM_EDIT.path: redirects}
+        patched = patched_sources(official)
+        self.assertNotEqual(patched[SWARM_EDIT.path], redirects)
+        for drifted in (b"// new protocol handler", redirects + redirects):
+            official[SWARM_EDIT.path] = drifted
+            self.assertEqual(patched_sources(official)[SWARM_EDIT.path], drifted)
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "redirects.js"
+            script.write_bytes(patched[SWARM_EDIT.path])
+            subprocess.run(
+                [node, str(FIXTURES_DIR / "swarm_board.cjs"), str(script)],
+                check=True,
+                timeout=15,
+            )
 
     def test_native_menu_edits_fall_back_together_when_an_anchor_drifts(self):
         official = {

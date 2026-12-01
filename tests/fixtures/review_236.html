@@ -53,6 +53,20 @@
 <div class="agy-overlay" role="menu" data-testid="app-logo-menu-file-submenu">
   <div role="menuitem"><span id="menu-file">New Conversation</span><kbd data-probe>Ctrl+N</kbd></div>
 </div>
+<div class="agy-overlay" role="menu">
+  <div role="menuitem" id="swarm-item" data-testid="plugins-submenu-item" data-sidecar-id="swarm/swarm_board">
+    <span aria-hidden="true"></span><span id="swarm-entry" class="truncate">Swarm</span>
+  </div>
+  <div role="menuitem" data-probe data-testid="plugins-submenu-item" data-sidecar-id="other/swarm_board">
+    <span class="truncate">Swarm</span>
+  </div>
+</div>
+<button id="swarm-tab" type="button" data-tab-id="sidecar__swarm/swarm_board__/" aria-label="Swarm tab" title="Swarm">
+  <div></div><div id="swarm-tab-label" class="agy-aux-tab-title whitespace-nowrap" title="Swarm">Swarm</div>
+</button>
+<div data-testid="agent-response" data-probe>
+  <button data-tab-id="sidecar__swarm/swarm_board__/" title="Swarm"><div class="whitespace-nowrap">Swarm</div></button>
+</div>
 <div data-testid="onboarding-auth-code-panel">
   <p id="auth-instructions">Sign in in your browser, then paste the authorization code shown on the callback page.</p>
   <div><label id="auth-label" for="onboarding-auth-code-input">Authorization code</label>
@@ -163,6 +177,11 @@
       $('role-change').setAttribute('role', 'button');
       $('more').firstChild.data = 'Loading more results…';
       await settle(() => text('role-change') === '设置' && text('more') === '正在加载更多结果…', 16);
+      const swarm = [text('swarm-entry'), text('swarm-tab-label'), $('swarm-tab-label').title,
+        $('swarm-tab').title, $('swarm-tab').getAttribute('aria-label')];
+      $('swarm-item').dataset.sidecarId = 'another/swarm_board';
+      $('swarm-tab').dataset.tabId = 'sidecar__another/swarm_board__/';
+      await settle(() => text('swarm-entry') === 'Swarm' && text('swarm-tab-label') === 'Swarm', 16);
       window.__TEST_RESULT__ = {
         labels: Object.fromEntries(
           ['settings-empty', 'count', 'older', 'loading', 'retry', 'more', 'empty', 'inbox', 'sort', 'manual',
@@ -177,6 +196,9 @@
         automation: [$('automation-name').placeholder, $('automation-name').getAttribute('aria-label'), $('automation-name').value],
         afterTooltip,
         reopened: [text('role-change'), $('role-change').title],
+        swarm,
+        swarmReused: [text('swarm-entry'), text('swarm-tab-label'), $('swarm-tab-label').title,
+          $('swarm-tab').title, $('swarm-tab').getAttribute('aria-label')],
         protectedWrites,
         protectedEqual: protectedElements.every((node, index) => node.outerHTML === raw[index]),
         streamProtected: Array.from($('stream').children).every(node => node.textContent === 'Settings'),

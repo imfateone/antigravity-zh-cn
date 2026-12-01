@@ -24,6 +24,8 @@ const dom = (() => {
     '[data-testid="agent-remote-session-search-empty"]',
   ].join(', ');
   const sidebarMenu = '[data-testid="customize-sidebar-menu"]';
+  const swarmSidecarId = 'swarm/swarm_board';
+  const swarmTabId = 'sidecar__' + swarmSidecarId + '__/';
   const SIDEBAR_MENU_TESTIDS = new Set([
     'customize-inbox-mode', 'customize-group-by', 'filter-sort-by',
     'customize-archived-only', 'customize-advanced-trigger',
@@ -230,6 +232,12 @@ const dom = (() => {
   const strictDictionaryOptions = { allowRelTime: false, allowBareRelTime: false, allowCoreWords: false, allowExtraLabels: false };
   const strictDictionarySlot = slot((text) => formats.shell(text, strictDictionaryOptions));
   const fixedLabelSlot = slot(formats.dictionaryLabel, true);
+  const swarmTitle = (text) => {
+    if (text === 'Swarm') return '蜂群';
+    if (text === 'Swarm tab') return '蜂群标签页';
+    return text;
+  };
+  const swarmTitleSlot = slot(swarmTitle, true);
   const sidebarLabel = (text) => SIDEBAR_MENU_LABELS.has(text.trim()) ? formats.dictionaryLabel(text) : text;
   const sidebarMenuSlot = slot(sidebarLabel, true);
   const appMenuLabel = (text) => {
@@ -1134,6 +1142,17 @@ const dom = (() => {
     return null;
   }
 
+  function swarmTitleElement(element) {
+    const tag = element.tagName;
+    if ((tag !== 'SPAN' && tag !== 'DIV') || !element.hasAttribute('class')) return false;
+    const parent = element.parentElement;
+    return tag === 'SPAN'
+      ? testId(parent) === 'plugins-submenu-item' && parent.getAttribute('data-sidecar-id') === swarmSidecarId &&
+        element.classList.contains('truncate')
+      : parent?.tagName === 'BUTTON' && parent.getAttribute('data-tab-id') === swarmTabId &&
+        element.classList.contains('whitespace-nowrap');
+  }
+
   function textSlot(element, textNode = null) {
     const info = inspectAncestors(element);
     if (info.hardProtected) return null;
@@ -1159,6 +1178,7 @@ const dom = (() => {
     if (homeGreeting(element, info)) return homeGreetingSlot;
     const searchStatus = searchStatusSlot(element, info, textNode);
     if (searchStatus) return searchStatus;
+    if (!info.inChatBody && !info.inArtifactSidebar && !info.inShortcutNode && swarmTitleElement(element)) return swarmTitleSlot;
     if (info.inChat) return null;
 
     const overview = overviewSlot(element, info);
@@ -1189,6 +1209,9 @@ const dom = (() => {
     if (info.hardProtected) return null;
     if (artifactHeaderButton(element, info) && name !== 'placeholder') return formats.artifactAction;
     if (info.artifactView) return null;
+    if ((name === 'title' || name === 'aria-label') && !info.inChatBody && !info.inArtifactSidebar &&
+        ((element.tagName === 'BUTTON' && element.getAttribute('data-tab-id') === swarmTabId) ||
+          swarmTitleElement(element))) return swarmTitle;
     if (info.menuEl || info.tooltipEl) {
       if (name !== 'aria-label' && name !== 'title') return null;
       if (!info.inChat && !info.inArtifactSidebar && APP_MENU_TESTIDS.has(testId(info.menuEl))) return appMenuLabel;

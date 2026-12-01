@@ -110,6 +110,7 @@ python -m unittest discover -s tests -v
 - [antigravity_dom.js](antigravity_localization/renderer/antigravity_dom.js) 定义 Antigravity DOM 槽位与正文硬保护边界；[engine.js](antigravity_localization/renderer/engine.js) 负责分帧调度、属性/文本写入和节点生命周期。
 - [mount_walk.js](antigravity_localization/renderer/mount_walk.js) 在节点或祖先被跨帧移除时保持后续扫描不中断；[portal_registry.js](antigravity_localization/renderer/portal_registry.js) 按元素身份和变更顺序日志管理思考面板保护。
 - [menu.js](antigravity_localization/renderer/menu.js) 负责 Electron 原生顶部菜单栏汉化；[system_proxy.js](antigravity_localization/renderer/system_proxy.js) 负责按需将系统代理透传给 `language_server`。
+- [swarm_board.js](antigravity_localization/renderer/swarm_board.js) 在 AGY 的插件协议中汉化内置蜂群面板的静态界面资源。任务标题、成员名、看板消息及记录员生成的内容保留原文。
 - [Antigravity-Patcher.spec](Antigravity-Patcher.spec) 将渲染器资源并入单文件发行包，可在仓库根目录执行 `uvx pyinstaller Antigravity-Patcher.spec` 构建。
 
 ## ⚠️ 已知限制
@@ -134,6 +135,7 @@ python -m unittest discover -s tests -v
 - ✅ 对话输入框占位提示文本、底部操作栏与模型选择器
 - ✅ 已适配的设置页面分类、选项标题和详细说明
 - ✅ 会话内步骤状态折叠条、文件修改汇总卡、终端/文件权限确认卡片及撤销/重做弹窗
+- ✅ `/swarm` 蜂群入口、概览、消息看板、成员、关系图和回放控件
 
 > 💡 提示：双击运行 [`一键汉化Antigravity.bat`](一键汉化Antigravity.bat) 或执行 `python Antigravity-Patcher.py` 即可体验完整的中文界面！
 
@@ -165,8 +167,8 @@ python -m unittest discover -s tests -v
 <summary><b>Q: 汉化会篡改会话记录，或者影响大模型的缓存命中（Prompt Cache）吗？</b></summary>
 
 A: **完全不会。**
-1. 本补丁仅作用于 Electron 前端窗口的 DOM 展示层，会话区消息正文、思考过程日志、代码块、输入框业务提交值与磁盘上的会话记录均为零写入。
-2. 大模型的前缀缓存命中取决于后台语言服务进程发往服务端的 System Prompt、工具定义与历史消息数组，本补丁不触碰后台语言服务或任何网络请求，缓存命中计算与原版 100% 一致。
+1. 本补丁作用于 Electron 窗口的界面控件和内置蜂群面板的静态文案。会话正文、思考日志、代码块、输入值和磁盘上的会话记录均为零写入。
+2. 大模型的前缀缓存取决于后台语言服务发往服务端的 System Prompt、工具定义和历史消息。模型请求继续使用官方客户端生成的负载。
 </details>
 
 <details>

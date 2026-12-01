@@ -23,6 +23,7 @@ MENU = "dist/menu.js"
 UPDATER = "dist/updater.js"
 LANGUAGE_SERVER = "dist/languageServer.js"
 MAIN = "dist/main.js"
+REDIRECTS = "dist/redirects.js"
 MENU_EDITS = (
     Edit(MENU,
          "const submenuItem = appMenu.items.find((item) => item.label === submenuLabel);",
@@ -60,7 +61,18 @@ DISPLAY_EDITS = (
     Edit(MAIN, "detail: 'There may be agents or background tasks running.'", "detail: '当前可能仍有智能体或后台任务正在运行。'"),
     Edit("dist/provisionSplash.js", "Setting up WSL: ", "正在配置 WSL: "),
 )
-NATIVE_EDITS = MENU_EDITS + DISPLAY_EDITS
+SWARM_EDIT = Edit(
+    REDIRECTS,
+    "function pluginResponse(response, target, frame) {\n"
+    "    const location = response.headers.get('location');\n"
+    "    if (!REDIRECT_STATUSES.has(response.status) || location === null) {\n"
+    "        return response;",
+    "function pluginResponse(response, target, frame) {\n"
+    "    const location = response.headers.get('location');\n"
+    "    if (!REDIRECT_STATUSES.has(response.status) || location === null) {\n"
+    "        return agZhSwarmResponse(response, frame);",
+)
+NATIVE_EDITS = MENU_EDITS + DISPLAY_EDITS + (SWARM_EDIT,)
 PATCH_TARGETS = tuple(dict.fromkeys([PRELOAD, LANGUAGE_SERVER, *(edit.path for edit in NATIVE_EDITS)]))
 
 
@@ -82,7 +94,7 @@ def patched_sources(official):
     if not menu_ready:
         print("[提示] 原生菜单锚点有变化，保留官方菜单与更新状态处理。")
 
-    enabled = NATIVE_EDITS if menu_ready else DISPLAY_EDITS
+    enabled = NATIVE_EDITS if menu_ready else DISPLAY_EDITS + (SWARM_EDIT,)
     for edit in enabled:
         status = statuses[edit]
         if status == "ok":
@@ -93,6 +105,10 @@ def patched_sources(official):
 
     if menu_ready:
         updated[MENU] = _append(updated[MENU], renderer_source("menu.js"))
+    if statuses[SWARM_EDIT] == "ok":
+        updated[REDIRECTS] = _append(updated[REDIRECTS], renderer_source("swarm_board.js"))
+    elif statuses[SWARM_EDIT] == "drifted":
+        print("[提示] 插件协议入口有变化，蜂群面板使用官方文案。")
     language_server = sources.get(LANGUAGE_SERVER, "")
     if language_server.count("async function startLanguageServer(") == 1:
         updated[LANGUAGE_SERVER] = _append(language_server, renderer_source("system_proxy.js"))

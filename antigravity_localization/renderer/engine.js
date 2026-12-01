@@ -7,6 +7,7 @@
     'data-quotable-root', 'data-quotable', 'data-select-popup',
     'data-autoscroll-overlay-host', 'data-step-list', 'data-step-rows',
     'data-agent-composer-root', 'data-permission-surface', 'data-decision-row',
+    'data-sidecar-id', 'data-tab-id',
     'data-keybinding', 'type',
   ];
   const boundaryAttrSet = new Set(boundaryAttrs);

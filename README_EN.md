@@ -133,6 +133,7 @@ Tests cover ASAR external dependencies, selective updates, and rollback. Headles
 - ✅ Composer placeholder, footer controls, and model selector
 - ✅ Supported categories, options, and descriptions in Settings
 - ✅ Step collapsible triggers, changed-files summary cards, inline permission prompts, and undo/redo confirmation dialogs
+- ✅ `/swarm` entries, overview, message board, members, graph, and replay controls
 
 > 💡 Tip: Double-click [`一键汉化Antigravity.bat`](一键汉化Antigravity.bat) or run `python Antigravity-Patcher.py` to experience the localized interface!
 
@@ -164,7 +165,7 @@ This project is completely open-source and auditable:
 <summary><b>Q: Does this patch alter conversation history or affect model Prompt Cache hits?</b></summary>
 
 A: **No.**
-1. Localization operates strictly on authorized DOM UI slots in the Electron renderer; chat messages, thinking logs, code blocks, editor values, and on-disk transcript files receive zero writes.
+1. Localization targets Electron UI slots and static labels in the built-in Swarm pane. It leaves chat messages, thinking logs, code blocks, editor values, on-disk transcripts, and narrator-generated content intact.
 2. Prompt caching depends on the system prompt, tool definitions, and message history sent by the background language server to the model API—none of which pass through the frontend DOM or are touched by this patch.
 </details>
 
